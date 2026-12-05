@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2B3440">
+  <title>PFS — Personal Finance System</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">P</div><div><strong>PFS</strong><small>PERSONAL FINANCE SYSTEM</small></div></div>
+      <div class="nav-label">VISÃO GERAL</div>
+      <button class="nav-item active" data-view="dashboard"><span>▦</span> Dashboard</button>
+      <div class="nav-label">MOVIMENTAÇÕES</div>
+      <button class="nav-item" data-view="transactions"><span>↔</span> Lançamentos</button>
+      <button class="nav-item" data-view="spending"><span>◉</span> Gastos por categoria</button>
+      <button class="nav-item" data-view="accounts"><span>▣</span> Contas bancárias</button>
+      <button class="nav-item" data-view="cards"><span>▤</span> Cartões</button>
+      <button class="nav-item" data-view="invoices"><span>▧</span> Fatura</button>
+      <button class="nav-item" data-view="simulator"><span>？</span> Posso comprar?</button>
+      <div class="nav-label">PLANEJAMENTO</div>
+      <button class="nav-item" data-view="budget"><span>▥</span> Orçamento</button>
+      <button class="nav-item" data-view="goals"><span>◎</span> Metas</button>
+      <div class="nav-label">OBRIGAÇÕES</div>
+      <button class="nav-item" data-view="fies"><span>▤</span> Quitação FIES</button>
+      <div class="nav-label">SISTEMA</div>
+      <button class="nav-item" data-view="categories"><span>⌗</span> Categorias</button>
+      <button class="nav-item" data-view="backup"><span>⇧</span> Backup e dados</button>
+      <div class="sidebar-foot"><span class="status-dot"></span> <span id="cloud-user">Cofre criptografado</span><div class="sidebar-actions"><button type="button" class="link-btn light" id="lock-btn">Bloquear</button><button type="button" class="link-btn light" id="signout-btn">Sair</button></div></div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div><div class="eyebrow">CONTROLE FINANCEIRO PESSOAL</div><h1 id="page-title">Dashboard</h1></div>
+        <div class="top-actions"><button class="btn btn-quiet" id="theme-toggle" type="button">☾ Escuro</button><span class="sync-tag" id="sync-tag">…</span><button class="btn btn-quiet" id="lock-btn-top" type="button" title="Bloquear (pede a senha do cofre de novo)">Bloquear</button><button class="btn btn-primary" id="quick-add">＋ Novo lançamento</button></div>
+      </header>
+      <div id="budget-alerts" class="view"></div>
+      <section id="view" class="view"></section>
+      <footer class="footer">PFS V2.0 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
+    </main>
+  </div>
+  <dialog id="transaction-dialog" class="modal">
+    <form id="transaction-form" method="dialog">
+      <input type="hidden" name="id" value="">
+      <div class="modal-head"><div><div class="eyebrow">NOVO REGISTRO</div><h2>Novo lançamento</h2></div><button type="button" class="icon-btn" data-close="transaction-dialog">✕</button></div>
+      <div class="form-grid">
+        <label>Tipo<select name="type" id="tx-type"><option value="expense">Despesa</option><option value="income">Receita</option><option value="transfer">Transferência</option></select></label>
+        <label>Valor (R$)<input name="amount" type="text" inputmode="numeric" data-money required placeholder="0,00"></label>
+        <label class="wide">Descrição<input name="description" required maxlength="120" placeholder="Ex.: Compra no supermercado"></label>
+        <label id="payment-field">Forma de pagamento<select name="paymentMethod"><option value="account">Conta bancária</option><option value="card">Cartão de crédito</option></select></label>
+        <label>Categoria<select name="categoryId" id="tx-category"></select></label>
+        <label id="account-field">Conta<select name="accountId" id="tx-account"></select></label>
+        <label id="card-field" class="hidden">Cartão<select name="cardId" id="tx-card"></select></label>
+        <label id="installments-field" class="hidden">Parcelas<input name="installments" type="number" min="1" max="48" value="1"></label>
+        <label id="tx-date-label">Data do lançamento<input name="dueDate" id="tx-date" type="date" required></label>
+        <label id="recurring-field" class="wide check-label"><input name="recurring" id="tx-recurring" type="checkbox"> Conta fixa: prever este lançamento todos os meses</label>
+        <label id="recurring-until-field" class="hidden">Repetir até (opcional)<input name="recurringUntil" id="tx-recurring-until" type="date"></label>
+        <p id="recurring-instance-note" class="form-note wide hidden">Este mês faz parte de uma conta fixa. Alterações aqui valem só para este mês; para mudar todos os meses, edite o lançamento original.</p>
+      </div>
+      <p class="form-note" id="tx-date-note">Despesas usam por padrão a data de hoje. Receitas usam a data de recebimento informada. O estado começa como pendente até você confirmar o pagamento/recebimento.</p>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="transaction-dialog">Cancelar</button><button class="btn btn-primary" type="submit">Salvar lançamento</button></div>
+    </form>
+  </dialog>
+  <dialog id="account-dialog" class="modal">
+    <form id="account-form" method="dialog">
+      <input type="hidden" name="id" value=""><div class="modal-head"><div><div class="eyebrow">CADASTRO</div><h2>Nova conta bancária</h2></div><button type="button" class="icon-btn" data-close="account-dialog">✕</button></div>
+      <div class="form-grid"><label>Banco<select name="bank"><option value="Itaú">Itaú</option><option value="Nubank">Nubank</option></select></label><label class="wide">Nome da conta<input name="name" required placeholder="Ex.: Conta principal"></label><label>Saldo inicial (R$)<input name="openingBalance" type="text" inputmode="numeric" data-money value="0,00"></label></div>
+      <p class="form-note">Informe o saldo real na data de início do controle. Não será presumido nenhum saldo.</p>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="account-dialog">Cancelar</button><button class="btn btn-primary">Salvar conta</button></div>
+    </form>
+  </dialog>
+<dialog id="card-dialog" class="modal"><form id="card-form" method="dialog"><input type="hidden" name="id" value=""><div class="modal-head"><div><div class="eyebrow">CADASTRO</div><h2>Novo cartão de crédito</h2></div><button type="button" class="icon-btn" data-close="card-dialog">✕</button></div><div class="form-grid"><label>Instituição<select name="bank"><option value="Itaú">Itaú</option><option value="Nubank">Nubank</option></select></label><label>Nome do cartão<input name="name" required placeholder="Ex.: Nubank"></label><label>Limite total<input name="limit" data-money type="text" inputmode="numeric" required></label><label>Dia de fechamento<input name="closingDay" type="number" min="1" max="31" required></label><label>Dia de vencimento<input name="dueDay" type="number" min="1" max="31" required></label></div><p class="form-note">O limite disponível será estimado pelas compras registradas no PFS, não consultado diretamente no banco.</p><div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="card-dialog">Cancelar</button><button class="btn btn-primary">Salvar cartão</button></div></form></dialog>
+  <dialog id="goal-dialog" class="modal">
+    <form id="goal-form" method="dialog">
+      <input type="hidden" name="id" value="">
+      <div class="modal-head"><div><div class="eyebrow">PLANEJAMENTO</div><h2>Nova meta financeira</h2></div><button type="button" class="icon-btn" data-close="goal-dialog">✕</button></div>
+      <div class="form-grid"><label class="wide">Nome da meta<input name="name" required placeholder="Ex.: Reserva de emergência"></label><label>Valor planejado (R$)<input name="target" type="text" inputmode="numeric" data-money required></label><label>Valor já acumulado (R$)<input name="saved" type="text" inputmode="numeric" data-money value="0,00"></label><label>Prazo desejado<input name="deadline" type="date"></label></div>
+      <p class="form-note">O prazo é opcional. Sem prazo, o aporte mensal necessário ficará em branco.</p>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="goal-dialog">Cancelar</button><button class="btn btn-primary">Salvar meta</button></div>
+    </form>
+  </dialog>
+  <dialog id="fies-dialog" class="modal">
+    <form id="fies-form" method="dialog">
+      <div class="modal-head"><div><div class="eyebrow">ACOMPANHAMENTO</div><h2>Adicionar parcela FIES</h2></div><button type="button" class="icon-btn" data-close="fies-dialog">✕</button></div>
+      <div class="form-grid"><label>Identificação<input name="label" required placeholder="Ex.: Parcela 01"></label><label>Valor (R$)<input name="amount" type="text" inputmode="numeric" data-money required></label><label>Vencimento<input name="dueDate" type="date" required></label></div>
+      <p class="form-note">A quantidade quitada será calculada pelo número de parcelas que você marcar como pagas.</p>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="fies-dialog">Cancelar</button><button class="btn btn-primary">Adicionar parcela</button></div>
+    </form>
+  </dialog>
+  <dialog id="invoice-dialog" class="modal">
+    <form id="invoice-form" method="dialog">
+      <input type="hidden" name="cardId" value=""><input type="hidden" name="invoiceKey" value="">
+      <div class="modal-head"><div><div class="eyebrow">FATURA</div><h2>Pagar fatura</h2></div><button type="button" class="icon-btn" data-close="invoice-dialog">✕</button></div>
+      <div class="form-grid"><label>Conta de origem<select name="accountId"></select></label><label>Valor pago (R$)<input name="amount" type="text" inputmode="numeric" data-money required></label><label>Data do pagamento<input name="paidDate" type="date" required></label></div>
+      <p class="form-note" id="invoice-dialog-note"></p>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="invoice-dialog">Cancelar</button><button class="btn btn-primary">Registrar pagamento</button></div>
+    </form>
+  </dialog>
+  <button id="fab-quick" class="fab" type="button" title="Lançamento rápido (tecla N)" aria-label="Lançamento rápido">＋</button>
+  <dialog id="quick-dialog" class="modal">
+    <form id="quick-form" method="dialog">
+      <div class="modal-head"><div><div class="eyebrow">LANÇAMENTO RÁPIDO • TECLA N</div><h2>Gastei agora</h2></div><button type="button" class="icon-btn" data-close="quick-dialog">✕</button></div>
+      <div class="form-grid"><label>Valor (R$)<input id="quick-amount" inputmode="numeric" placeholder="0,00" autocomplete="off" class="quick-big"></label><label>Descrição<input id="quick-desc" maxlength="120" placeholder="Ex.: Padaria" autocomplete="off"></label>
+      <label class="wide">Onde<div id="quick-method" class="chip-row"></div></label>
+      <label class="wide">Categoria<div id="quick-cats" class="chip-row"></div></label>
+      <label id="quick-paid-row" class="wide check-label"><input type="checkbox" id="quick-paid" checked> Já paguei (sai da conta hoje)</label></div>
+      <p class="form-note">Data de hoje, à vista. Para parcelado, conta fixa ou outra data, use o formulário completo.</p>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" id="quick-full">Formulário completo</button><button class="btn btn-primary" type="submit">Lançar</button></div>
+    </form>
+  </dialog>
+  <div id="cloud-gate" class="cloud-gate"><div class="gate-card"><div class="gate-logo">P</div><div id="gate-body"><h1>Carregando…</h1></div></div></div>
+  <script>window.PFS_CONFIG = { supabaseUrl: "https://elqbsevduljuvpgpmtlw.supabase.co", supabaseKey: "sb_publishable_YRAmeepneXuYrD9K14FVwA_hhhIb-TN" };</script>
+  <script src="./vendor/supabase-2.119.2.js"></script>
+  <script src="./js/app.js"></script>
+  <script src="./js/cloud.js"></script>
+</body>
+</html>
+
