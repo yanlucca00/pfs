@@ -263,6 +263,8 @@
     };
   }
   function traduz(m) {
+    if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Sem conexão com o servidor. Verifique a internet.";
+    if (/rate limit/i.test(m)) return "Muitas tentativas seguidas. Espere alguns minutos e tente de novo.";
     if (/Invalid login/i.test(m)) return "E-mail ou senha incorretos.";
     if (/not confirmed/i.test(m)) return "Confirme seu e-mail pelo link que enviamos antes de entrar.";
     if (/already registered/i.test(m)) return "Este e-mail já tem conta. Use Entrar.";
@@ -281,6 +283,12 @@
     }
     const local = await cacheGet("vaults", cloud.user.id);
     const remembered = await cacheGet("keys", cloud.user.id);
+    if (offline && !local) {
+      show(`<h1>Sem conexão</h1><p class="gate-sub">Não consegui falar com o servidor e este aparelho ainda não tem cópia do cofre. Verifique a internet e tente de novo.</p><button class="btn btn-primary gate-btn" id="gate-retry">Tentar de novo</button><div class="gate-links"><button type="button" class="link-btn" id="gate-out">Sair da conta</button></div>`);
+      $("#gate-retry").onclick = vaultScreen;
+      $("#gate-out").onclick = signOut;
+      return;
+    }
     if (!remote && !local) return createVaultScreen();
     const salt = (remote || local).salt;
     if (remembered) {
