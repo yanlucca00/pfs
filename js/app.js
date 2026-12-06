@@ -180,10 +180,11 @@ function applyInvoiceFields() {
     t.dueDate = invoiceDates(card, key).due;
   }
 }
-function buildInvoice(card, key, excludeId = null, limitOnly = false) {
+function buildInvoice(card, key, excludeId = null, limitOnly = false, keep = null) {
   const items = transactions
       .filter(
         (t) =>
+          (!keep || keep(t)) &&
           isCardItem(t) &&
           !isForecast(t) &&
           t.cardId === card.id &&
@@ -193,7 +194,7 @@ function buildInvoice(card, key, excludeId = null, limitOnly = false) {
       )
       .sort((a, b) => (a.entryDate || "").localeCompare(b.entryDate || "")),
     payments = transactions
-      .filter((t) => isCardPayment(t) && t.cardId === card.id && t.invoiceKey === key)
+      .filter((t) => (!keep || keep(t)) && isCardPayment(t) && t.cardId === card.id && t.invoiceKey === key)
       .sort((a, b) => (a.entryDate || "").localeCompare(b.entryDate || "")),
     total = items.reduce((s, t) => s + t.amountCents, 0),
     paidByPayments = payments.reduce((s, t) => s + t.amountCents, 0),
@@ -277,19 +278,37 @@ function monthOptions() {
   return [...keys].sort().reverse();
 }
 // Limite utilizado = soma do que está em aberto em todas as faturas do cartão (inclui parcelas futuras).
-function cardUsedFromEntries(cardId, excludeId = null) {
+function cardUsedFromEntries(cardId, excludeId = null, keep = null) {
   const card = cards.find((c) => c.id === cardId);
   if (!card) return 0;
   return cardInvoiceKeys(cardId).reduce(
-    (sum, k) => sum + buildInvoice(card, k, excludeId || null, true).outstanding,
+    (sum, k) => sum + buildInvoice(card, k, excludeId || null, true, keep).outstanding,
     0,
   );
 }
-// V1.4.1: ajuste pelo banco. usedOffsetCents = diferença entre o banco e os lançamentos no dia do ajuste.
-function cardUsedCents(cardId, excludeId = null) {
+/* V2.2: ajuste pelo banco sem contar em dobro.
+   No ajuste guardamos o utilizado que o banco mostrava (calBankUsedCents) e o momento (calAt).
+   Depois disso só mexem no limite os lançamentos NOVOS: criados (ou lançados na fatura) depois do ajuste
+   e com data a partir do dia do ajuste. Compras antigas cadastradas depois (o banco já sabia delas) não somam de novo. */
+function isAfterCalibration(card, t) {
+  const calAt = card.calAt || "",
+    stamp = [t.createdAt, t.postedAt].filter(Boolean).sort().at(-1) || "";
+  return stamp > calAt && (t.entryDate || "") >= (card.calibratedAt || "");
+}
+function cardUsedBreakdown(cardId, excludeId = null) {
   const card = cards.find((c) => c.id === cardId);
-  if (!card) return 0;
-  return Math.max(0, cardUsedFromEntries(cardId, excludeId) + (card.usedOffsetCents || 0));
+  if (!card) return { used: 0, mode: "none", entries: 0, delta: 0 };
+  const entries = cardUsedFromEntries(cardId, excludeId);
+  if (card.calAt && typeof card.calBankUsedCents === "number") {
+    const oldOnly = cardUsedFromEntries(cardId, excludeId, (t) => !isAfterCalibration(card, t)),
+      delta = entries - oldOnly;
+    return { used: Math.max(0, card.calBankUsedCents + delta), mode: "bank", entries, delta, bank: card.calBankUsedCents };
+  }
+  if (card.usedOffsetCents) return { used: Math.max(0, entries + card.usedOffsetCents), mode: "legacy", entries, delta: card.usedOffsetCents };
+  return { used: entries, mode: "none", entries, delta: 0 };
+}
+function cardUsedCents(cardId, excludeId = null) {
+  return cardUsedBreakdown(cardId, excludeId).used;
 }
 // Aceita 6000 | 6.000 | 6.000,50 | 6000,50 | 6000.50
 function parseMoneyInput(value) {
@@ -546,14 +565,15 @@ function accountBalance(a) {
 }
 function statusBadge(status, t = null) {
   if (status === "paid") return '<span class="badge green">Pago</span>';
-  if (status === "unpaid") return '<span class="badge red">Não paga</span>';
+  if (status === "unpaid") return `<span class="badge red">Atrasada${t && t.postponedTo ? " • p/ " + esc(invoiceLabel(t.postponedTo).slice(0, 3).toLowerCase()) : ""}</span>`;
   if (status === "overdue" || (t && t.dueDate && t.dueDate < today() && t.type !== "income"))
     return '<span class="badge red">Atrasada</span>';
   return '<span class="badge yellow">Aguardando confirmação</span>';
 }
 // Conta marcada como "Não paguei" continua devida e aparece nos meses seguintes até ser paga.
+// V2.2: "Adiar" grava postponedTo; a conta passa a aparecer a partir desse mês, marcada como atrasada.
 const isCarriedUnpaid = (t, key) =>
-  t.status === "unpaid" && t.paymentMethod !== "card" && monthKey(t.dueDate) < key;
+  t.status === "unpaid" && t.paymentMethod !== "card" && (t.postponedTo ? key >= t.postponedTo : monthKey(t.dueDate) < key);
 function render() {
   const root = document.querySelector("#view");
   if (currentView === "dashboard") root.innerHTML = dashboardHTML();
@@ -570,8 +590,23 @@ function render() {
   else if (currentView === "simulator") root.innerHTML = simulatorHTML();
   const alerts = document.querySelector("#budget-alerts");
   if (alerts) alerts.innerHTML = budgetAlertsHTML();
+  labelTables(root);
   bindView();
   animateNumbers(root);
+}
+// V2.2: no celular as tabelas viram cartões; cada célula ganha o nome da coluna.
+function labelTables(root) {
+  root.querySelectorAll("table").forEach((tb) => {
+    const names = [...tb.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+    if (!names.length) return;
+    tb.classList.add("stack-table");
+    tb.querySelectorAll("tbody tr").forEach((tr) =>
+      [...tr.children].forEach((td, i) => {
+        if (td.colSpan > 1) td.classList.add("full");
+        else if (names[i]) td.setAttribute("data-label", names[i]);
+      }),
+    );
+  });
 }
 /* ===== V1.7.0: interatividade ===== */
 const prefersReducedMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -932,8 +967,34 @@ function projectedBalanceUntil(endDate) {
       .reduce((s, t) => s + (t.type === "income" ? t.amountCents : -t.amountCents), 0),
     invoices = allInvoices()
       .filter((i) => i.outstanding > 0 && i.due <= endDate)
-      .reduce((s, i) => s + i.outstanding, 0);
-  return { confirmed, pendingAccount, invoices, total: confirmed + pendingAccount - invoices };
+      .reduce((s, i) => s + i.outstanding, 0),
+    // FIES: parcelas programadas e as do mês em diante (atrasadas sem mês programado ficam de fora).
+    fiesDue = fies
+      .filter((x) => !fiesIsPaid(x) && (x.payMonth || !fiesIsLate(x)) && fiesMonth(x) <= endDate.slice(0, 7))
+      .reduce((s, x) => s + fiesAmount(x) - fiesInstallmentPaidCents(x), 0);
+  return { confirmed, pendingAccount: pendingAccount - fiesDue, invoices, fiesDue, total: confirmed + pendingAccount - fiesDue - invoices };
+}
+// V2.2: compromissos separados em despesas e receitas.
+function commitmentRow(c, key) {
+  const st = c.status === "postponed" ? `<span class="badge gray">Adiada p/ ${esc(invoiceLabel(c.postponedTo).slice(0, 3).toLowerCase())}</span>` : statusBadge(c.status);
+  let act = "";
+  if (c.status === "paid" || c.status === "postponed") act = c.status === "postponed" ? `<button class="small-btn" data-pay-tx="${c.id}">Paguei</button>` : "";
+  else if (c.kind === "Dívida") act = `<button class="small-btn" data-fies-pay="${c.id}">Paguei</button><button class="small-btn" data-postpone-fies="${c.id}" data-from-month="${key}">Adiar</button>`;
+  else if (c.kind === "Fatura") act = `<button class="small-btn" data-open-invoice="${c.id}">Abrir fatura</button>`;
+  else act = `<button class="small-btn" data-pay-tx="${c.id}">${c.kind === "Recebimento" ? "Recebi" : "Paguei"}</button>${c.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${c.id}" data-from-month="${key}" title="Joga para o mês seguinte, marcada como atrasada">Adiar</button>` : ""}`;
+  return `<tr><td><strong>${esc(c.name)}</strong><div class="row-meta">${c.kind}</div></td><td>${fmtDate(c.due)}</td><td class="money">${money(c.value)}</td><td>${st}</td><td><div class="actions">${act}</div></td></tr>`;
+}
+function commitmentsHTML(key, commitments, lateFies) {
+  const exp = commitments.filter((c) => c.type !== "income").sort((a, b) => a.due.localeCompare(b.due)),
+    inc = commitments.filter((c) => c.type === "income").sort((a, b) => a.due.localeCompare(b.due)),
+    openSum = (l) => l.filter((c) => c.status !== "paid" && c.status !== "postponed").reduce((s, c) => s + c.value, 0),
+    paidSum = (l) => l.filter((c) => c.status === "paid").reduce((s, c) => s + c.value, 0),
+    head = "<thead><tr><th>Descrição</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th></th></tr></thead>",
+    lateLine = lateFies.length
+      ? `<div class="notice red" style="margin:10px 0 0">FIES: ${lateFies.length} parcela(s) atrasada(s) sem mês programado (${money(lateFies.reduce((s, x) => s + fiesAmount(x), 0))}). Elas não entram nas contas até você escolher o mês. <button class="small-btn" data-goto="fies">Programar</button></div>`
+      : "";
+  const block = (title, sub, list, emptyTxt, cls) => `<div class="commit-block"><div class="section-head" style="margin:6px 0 8px"><div><h2 style="font-size:15px">${title}</h2><div class="section-sub">${sub}</div></div><div class="commit-totals"><span class="${cls}">${money(openSum(list))}</span> em aberto${paidSum(list) ? ` • ${money(paidSum(list))} ${cls === "positive" ? "recebidos" : "pagos"}` : ""}</div></div>${list.length ? `<div class="table-wrap"><table>${head}<tbody>${list.map((c) => commitmentRow(c, key)).join("")}</tbody></table></div>` : `<div class="empty">${emptyTxt}</div>`}</div>`;
+  return `<section class="card commitments-card"><div class="section-head"><div><h2>Compromissos de ${monthName(key)}</h2><div class="section-sub">Inclui contas adiadas de meses anteriores e parcelas do FIES programadas para este mês</div></div></div>${block("Despesas", "Contas, faturas e dívidas", exp, "Nenhuma despesa com vencimento neste mês.", "negative")}${lateLine}<div style="height:14px"></div>${block("Receitas", "Salário e outros recebimentos", inc, "Nenhuma receita prevista neste mês.", "positive")}</section>`;
 }
 function dashboardHTML() {
   const curKey = monthKey(today());
@@ -1009,7 +1070,7 @@ function dashboardHTML() {
   const commitments = [
     ...carried.map((t) => ({
       id: t.id,
-      name: t.description + " (não paga em " + fmtDate(t.dueDate).slice(3) + ")",
+      name: t.description + " (de " + fmtDate(t.dueDate).slice(3) + ")",
       due: t.dueDate,
       value: t.amountCents,
       status: "unpaid",
@@ -1021,22 +1082,25 @@ function dashboardHTML() {
       name: t.description,
       due: t.dueDate,
       value: t.amountCents,
-      status: t.status,
+      status: t.status === "unpaid" && t.postponedTo && t.postponedTo > key ? "postponed" : t.status,
+      postponedTo: t.postponedTo,
       kind: t.type === "income" ? "Recebimento" : isFixed(t) ? "Conta fixa" : "Conta",
       type: t.type,
     })),
   ];
   const fiesPending = fies
-    .filter((x) => !fiesIsPaid(x) && monthKey(x.dueDate) === key)
+    .filter((x) => !fiesIsPaid(x) && (x.payMonth ? x.payMonth === key : !fiesIsLate(x) && monthKey(x.dueDate) === key))
     .map((x) => ({
       id: x.id,
-      name: "FIES • " + x.label,
-      due: x.dueDate,
-      value: Math.max(0, x.amountCents - fiesInstallmentPaidCents(x)),
-      status: "pending",
+      name: "FIES • " + x.label + (fiesIsLate(x) ? " (atrasada)" : ""),
+      due: x.payMonth && x.payMonth !== monthKey(x.dueDate) ? dayInMonth(x.payMonth, Number(x.dueDate.slice(8, 10))) : x.dueDate,
+      value: Math.max(0, fiesAmount(x) - fiesInstallmentPaidCents(x)),
+      status: fiesIsLate(x) ? "overdue" : "pending",
       kind: "Dívida",
+      type: "expense",
     }));
   commitments.push(...fiesPending);
+  const fiesLateUnscheduled = key === curKey ? fies.filter((x) => !fiesIsPaid(x) && fiesIsLate(x) && !x.payMonth) : [];
   const invoicesDue = allInvoices()
     .filter((inv) => inv.outstanding > 0 && monthKey(inv.due) === key)
     .map((inv) => ({
@@ -1046,6 +1110,7 @@ function dashboardHTML() {
       value: inv.outstanding,
       status: inv.status === "overdue" ? "overdue" : "pending",
       kind: "Fatura",
+      type: "expense",
     }));
   commitments.push(...invoicesDue);
   const goalsHTMLText =
@@ -1089,31 +1154,21 @@ function dashboardHTML() {
     }))
     .filter((c) => c.value > 0);
   const nav = `<div class="toolbar dash-nav"><div class="actions"><button class="btn btn-quiet" data-dash-month="-1" aria-label="Mês anterior">◀</button><strong class="dash-month">${monthName(key).replace(/^./, (c) => c.toUpperCase())}</strong><button class="btn btn-quiet" data-dash-month="1" aria-label="Próximo mês">▶</button>${key !== curKey ? '<button class="small-btn" data-dash-month="0">Voltar para o mês atual</button>' : ""}</div>${isFuture ? '<span class="badge yellow">Previsão</span>' : ""}</div>`;
-  return nav + forecastChartHTML(key) + `<div class="grid two-col"><div class="card card-ratio"><div class="kpi-label">Cartão em relação à receita • meta 20%</div><div class="kpi-value ${cardPct <= 20 ? "positive" : "negative"}">${cardPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(cardSpend)} no cartão de ${money(income)} em receitas</div><div class="ratio-track"><span style="width:${Math.min(100, (cardPct / 20) * 100)}%;background:${cardPct <= 20 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${cardPct <= 20 ? "Dentro da meta de 20%." : "Meta de 20% ultrapassada."}</div></div><div class="card card-ratio"><div class="kpi-label">Despesas totais em relação à receita</div><div class="kpi-value ${overallPct <= 100 ? "positive" : "negative"}">${overallPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(nonCardSpend)} fora do cartão + ${money(cardSpend)} no cartão = ${money(overallSpend)} de ${money(income)}</div><div class="ratio-track"><span style="width:${Math.min(100, overallPct)}%;background:${overallPct <= 100 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${overallPct <= 100 ? "Dentro das receitas." : "As despesas superam as receitas."}</div></div></div>${isFuture ? `<div class="notice">Previsão para ${monthName(key)}: contas fixas, parcelas, receitas cadastradas e faturas previstas. Assinaturas previstas não entram até serem lançadas na fatura. Gastos variáveis ainda não lançados não aparecem; o valor real tende a ser maior.</div>` : isPast ? `<div class="notice">Mês anterior: ${monthName(key)}.</div>` : ""}<div class="grid kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-${key === curKey ? `<div class="card kpi"><div class="kpi-label">Saldo das contas cadastradas</div><div class="kpi-value">${money(balance)}</div><div class="kpi-foot">${accounts.length} conta(s) • previsto no fim do mês: <strong>${money(proj.total)}</strong></div><div class="kpi-accent"></div></div>` : isFuture ? `<div class="card kpi"><div class="kpi-label">Saldo previsto no fim de ${monthName(key)}</div><div class="kpi-value ${proj.total >= 0 ? "" : "negative"}">${money(proj.total)}</div><div class="kpi-foot">Hoje ${money(proj.confirmed)} ${proj.pendingAccount >= 0 ? "+" : "−"} ${money(Math.abs(proj.pendingAccount))} em contas/receitas − ${money(proj.invoices)} em faturas</div><div class="kpi-accent"></div></div>` : `<div class="card kpi"><div class="kpi-label">Saldo atual das contas</div><div class="kpi-value">${money(balance)}</div><div class="kpi-foot">Saldo de hoje (mês anterior selecionado)</div><div class="kpi-accent"></div></div>`}
-<div class="card kpi green"><div class="kpi-label">Receitas do mês • registradas</div><div class="kpi-value positive">${money(income)}</div><div class="kpi-foot">Competência ${monthName(key)}</div><div class="kpi-accent"></div></div>
-<div class="card kpi red"><div class="kpi-label">Despesas do mês • registradas</div><div class="kpi-value negative">${money(expense)}</div><div class="kpi-foot">Compras no cartão incluídas na competência</div><div class="kpi-accent"></div></div>
+  return nav + forecastChartHTML(key) + `<div class="grid two-col"><div class="card card-ratio navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Cartão em relação à receita • meta 20%</div><div class="kpi-value ${cardPct <= 20 ? "positive" : "negative"}">${cardPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(cardSpend)} no cartão de ${money(income)} em receitas</div><div class="ratio-track"><span style="width:${Math.min(100, (cardPct / 20) * 100)}%;background:${cardPct <= 20 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${cardPct <= 20 ? "Dentro da meta de 20%." : "Meta de 20% ultrapassada."}</div></div><div class="card card-ratio navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Despesas totais em relação à receita</div><div class="kpi-value ${overallPct <= 100 ? "positive" : "negative"}">${overallPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(nonCardSpend)} fora do cartão + ${money(cardSpend)} no cartão = ${money(overallSpend)} de ${money(income)}</div><div class="ratio-track"><span style="width:${Math.min(100, overallPct)}%;background:${overallPct <= 100 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${overallPct <= 100 ? "Dentro das receitas." : "As despesas superam as receitas."}</div></div></div>${isFuture ? `<div class="notice">Previsão para ${monthName(key)}: contas fixas, parcelas, receitas cadastradas e faturas previstas. Assinaturas previstas não entram até serem lançadas na fatura. Gastos variáveis ainda não lançados não aparecem; o valor real tende a ser maior.</div>` : isPast ? `<div class="notice">Mês anterior: ${monthName(key)}.</div>` : ""}<div class="grid kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+${key === curKey ? `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo das contas cadastradas</div><div class="kpi-value">${money(balance)}</div><div class="kpi-foot">${accounts.length} conta(s) • previsto no fim do mês: <strong>${money(proj.total)}</strong></div><div class="kpi-accent"></div></div>` : isFuture ? `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo previsto no fim de ${monthName(key)}</div><div class="kpi-value ${proj.total >= 0 ? "" : "negative"}">${money(proj.total)}</div><div class="kpi-foot">Hoje ${money(proj.confirmed)} ${proj.pendingAccount >= 0 ? "+" : "−"} ${money(Math.abs(proj.pendingAccount))} em contas/receitas − ${money(proj.invoices)} em faturas</div><div class="kpi-accent"></div></div>` : `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo atual das contas</div><div class="kpi-value">${money(balance)}</div><div class="kpi-foot">Saldo de hoje (mês anterior selecionado)</div><div class="kpi-accent"></div></div>`}
+<div class="card kpi green navable" data-nav="transactions" title="Abrir lançamentos"><div class="kpi-label">Receitas do mês • registradas</div><div class="kpi-value positive">${money(income)}</div><div class="kpi-foot">Competência ${monthName(key)}</div><div class="kpi-accent"></div></div>
+<div class="card kpi red navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Despesas do mês • registradas</div><div class="kpi-value negative">${money(expense)}</div><div class="kpi-foot">Compras no cartão incluídas na competência</div><div class="kpi-accent"></div></div>
 </div>
-<section class="card commitments-card"><div class="section-head"><div><h2>Compromissos de ${monthName(key)}</h2><div class="section-sub">${monthName(key)} • pagas e pendentes, incluindo contas não pagas de meses anteriores</div></div><span class="badge yellow">${commitments.filter((c) => c.status !== "paid").length} abertas • ${commitments.filter((c) => c.status === "paid").length} pagas</span></div>${
-    commitments.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>${commitments
-          .sort((a, b) => a.due.localeCompare(b.due))
-          .map(
-            (c) =>
-              `<tr><td><strong>${esc(c.name)}</strong><div class="row-meta">${c.kind}</div></td><td>${fmtDate(c.due)}</td><td class="money">${money(c.value)}</td><td>${statusBadge(c.status)}</td><td>${c.status === "paid" ? "" : c.kind === "Dívida" ? `<button class="small-btn" data-goto="fies">Abrir cronograma</button>` : c.kind === "Fatura" ? `<button class="small-btn" data-open-invoice="${c.id}">Abrir fatura</button>` : `<button class="small-btn" data-pay-tx="${c.id}">${c.kind === "Recebimento" ? "Recebi" : "Paguei"}</button>${c.type === "expense" && c.status !== "unpaid" ? `<button class="small-btn" data-unpaid-tx="${c.id}">Não paguei</button>` : ""}`}</td></tr>`,
-          )
-          .join("")}</tbody></table></div>`
-      : '<div class="empty">Nenhum compromisso com vencimento neste mês. Cadastre uma despesa com vencimento ou parcelas do FIES.</div>'
-  }</section>
+${commitmentsHTML(key, commitments, fiesLateUnscheduled)}
 <div class="grid three-col" style="margin-top:16px"><section class="card"><div class="section-head"><div><h2>Metas financeiras</h2><div class="section-sub">Acompanhamento dos objetivos</div></div><button class="small-btn" data-open="goal-dialog">＋ Nova meta</button></div><div class="list-stack">${goalsHTMLText}</div><div style="margin-top:12px"><button class="btn btn-quiet" data-goto="goals">Ver todas as metas</button></div></section>
-<section class="card"><div class="section-head"><div><h2>Resumo do mês</h2><div class="section-sub">Receitas e despesas cadastradas</div></div></div><div class="stat-line"><span>Receitas</span><strong class="positive">${money(income)}</strong></div><div class="stat-line"><span>Despesas</span><strong class="negative">${money(expense)}</strong></div><div class="stat-line"><span style="padding-left:14px">Fixas</span><strong>${money(list.filter((t) => t.type === "expense" && isFixed(t)).reduce((s, t) => s + t.amountCents, 0))}</strong></div><div class="stat-line"><span style="padding-left:14px">Variáveis</span><strong>${money(list.filter((t) => t.type === "expense" && !isFixed(t)).reduce((s, t) => s + t.amountCents, 0))}</strong></div><div class="stat-line"><span>Resultado</span><strong class="${income - expense >= 0 ? "positive" : "negative"}">${money(income - expense)}</strong></div></section><section class="card"><div class="section-head"><div><h2>Cartões cadastrados</h2><div class="section-sub">Limites configurados e disponibilidade estimada</div></div><button class="small-btn" data-goto="cards">Gerenciar</button></div><div class="card-summary"><div><span>Limite total</span><strong>${money(cardTotals.limit)}</strong></div><div><span>Limite utilizado</span><strong>${money(cardTotals.used)}</strong></div><div><span>Limite disponível</span><strong>${money(cardTotals.available)}</strong></div></div>${
+<section class="card"><div class="section-head"><div><h2>Resumo do mês</h2><div class="section-sub">Receitas e despesas cadastradas</div></div></div><div class="stat-line navable" data-nav="transactions"><span>Receitas</span><strong class="positive">${money(income)}</strong></div><div class="stat-line navable" data-nav="spending"><span>Despesas</span><strong class="negative">${money(expense)}</strong></div><div class="stat-line"><span style="padding-left:14px">Fixas</span><strong>${money(list.filter((t) => t.type === "expense" && isFixed(t)).reduce((s, t) => s + t.amountCents, 0))}</strong></div><div class="stat-line"><span style="padding-left:14px">Variáveis</span><strong>${money(list.filter((t) => t.type === "expense" && !isFixed(t)).reduce((s, t) => s + t.amountCents, 0))}</strong></div><div class="stat-line"><span>Resultado</span><strong class="${income - expense >= 0 ? "positive" : "negative"}">${money(income - expense)}</strong></div></section><section class="card"><div class="section-head"><div><h2>Cartões cadastrados</h2><div class="section-sub">Limites configurados e disponibilidade estimada</div></div><button class="small-btn" data-goto="cards">Gerenciar</button></div><div class="card-summary navable" data-nav="cards" title="Abrir cartões"><div><span>Limite total</span><strong>${money(cardTotals.limit)}</strong></div><div><span>Limite utilizado</span><strong>${money(cardTotals.used)}</strong></div><div><span>Limite disponível</span><strong>${money(cardTotals.available)}</strong></div></div>${
     cards.length
       ? `<div class="list-stack">${cards
           .map((c) => {
             const logo = bankLogo(c.bank),
               spent = cardUsedCents(c.id),
               available = (c.limitCents || 0) - spent;
-            return `<div class="row-item"><div class="account-brand" style="margin:0;flex:1">${logo ? `<img class="bank-logo" src="${logo}" alt="Logo ${esc(c.bank)}">` : ""}<div><div class="row-title">${esc(c.name)}</div><div class="row-meta">Limite total: <strong>${money(c.limitCents || 0)}</strong> • Utilizado: <strong>${money(spent)}</strong> • Disponível: <strong>${money(available)}</strong><br>Fecha dia <strong>${c.closingDay || "—"}</strong> • Vence dia <strong>${c.dueDay || "—"}</strong></div></div></div></div>`;
+            return `<div class="row-item navable" data-nav="invoices" data-nav-card="${c.id}" title="Abrir a fatura deste cartão"><div class="account-brand" style="margin:0;flex:1">${logo ? `<img class="bank-logo" src="${logo}" alt="Logo ${esc(c.bank)}">` : ""}<div><div class="row-title">${esc(c.name)}</div><div class="row-meta">Limite total: <strong>${money(c.limitCents || 0)}</strong> • Utilizado: <strong>${money(spent)}</strong> • Disponível: <strong>${money(available)}</strong><br>Fecha dia <strong>${c.closingDay || "—"}</strong> • Vence dia <strong>${c.dueDay || "—"}</strong></div></div></div></div>`;
           })
           .join("")}</div>`
       : `<div class="empty">Nenhum cartão cadastrado.</div>`
@@ -1234,8 +1289,9 @@ function spendingHTML() {
  <section class="card spending-card"><div class="section-head"><div><h2>Detalhe da categoria</h2><div class="section-sub">${selected ? esc(selected.name) : "Selecione uma categoria"}</div></div></div>${selected ? `<div class="selected-total">${money(catTotal)}<span> total no período</span></div><div class="split-bar" role="img" aria-label="${cardPct.toFixed(1)} por cento no cartão e ${otherPct.toFixed(1)} por cento por outras formas"><span class="split-card" style="width:${cardPct}%;background:${chartColor(selected.id)}"></span><span class="split-other" style="width:${otherPct}%;background:${chartColor(selected.id)};opacity:.48"></span></div><div class="payment-breakdown"><div class="payment-row"><span><i class="legend-dot card-dot" style="background:${chartColor(selected.id)}"></i>Cartão de crédito</span><strong>${money(card)} <small>${cardPct.toFixed(1).replace(".", ",")}%</small></strong></div><div class="payment-row"><span><i class="legend-dot other-dot" style="background:${chartColor(selected.id)};opacity:.48"></i>Outras formas</span><strong>${money(other)} <small>${otherPct.toFixed(1).replace(".", ",")}%</small></strong></div></div><div class="section-sub spending-help">Percentuais calculados sobre o total desta categoria no período selecionado.</div>${catRows.length ? `<h2 style="font-size:15px;margin:16px 0 6px">Lançamentos de ${esc(selected.name)}</h2><div class="list-stack cat-tx-list">${[...catRows].sort((a, b) => b.amountCents - a.amountCents).map((t) => `<div class="row-item"><div><div class="row-title">${esc(t.description)}</div><div class="row-meta">${fmtDate(t.entryDate || t.dueDate)} • ${t.paymentMethod === "card" ? "Cartão " + esc(cards.find((c) => c.id === t.cardId)?.name || "") : "Conta"}</div></div><strong class="money">${money(t.amountCents)}</strong></div>`).join("")}</div>` : ""}` : `<div class="empty">Clique em uma categoria do gráfico para ver o detalhamento.</div>`}</section></div>${cardShareHTML(key, rows, totals, total)}`;
 }
 let transactionsSort = "value-asc";
+let txCategoryFilter = "all";
 function txRowHTML(t) {
-  return `<tr><td>${fmtDate(t.paymentMethod === "card" ? t.entryDate : t.dueDate || t.entryDate)}</td><td><strong>${esc(t.description)}</strong>${isFixed(t) ? `<span class="badge fixed">Fixa${t.recurrenceId ? " • " + fmtDate(t.dueDate).slice(3) : ""}</span>` : ""}</td><td>${typeLabel(t.type)}</td><td${canInlineEdit(t) ? ` class="inline-edit" data-inline-cat="${t.id}" title="Clique para trocar a categoria"` : ""}>${esc(categoryName(t.categoryId))}</td><td>${t.paymentMethod === "card" ? "Cartão" : isCardPayment(t) ? "Conta → " + esc(cards.find((c) => c.id === t.cardId)?.name || "cartão") : "Conta"}</td><td class="money${canInlineEdit(t) ? " inline-edit" : ""}"${canInlineEdit(t) ? ` data-inline-amount="${t.id}" title="Clique para corrigir o valor"` : ""}>${money(t.amountCents)}</td><td>${t.paymentMethod === "card" && t.installments > 1 && !t.generatedFromCard ? (transactions.filter((x) => x.parentId === t.id).length && transactions.filter((x) => x.parentId === t.id).every((x) => x.status === "paid") ? '<span class="badge green">Parcelas pagas</span>' : '<span class="badge gray">Parcelado</span>') : isCardPayment(t) ? `<span class="badge green">Fatura ${esc(invoiceLabel(t.invoiceKey))}</span>` : isForecast(t) ? `<span class="badge gray">Previsão</span> <button class="small-btn" data-post-tx="${t.id}">Lançar na fatura</button>` : t.paymentMethod === "card" ? (t.status === "paid" ? '<span class="badge green">Fatura paga</span>' : cardItemBadge(t)) : statusBadge(t.status, t)}</td><td><div class="actions">${!isCardPayment(t) && t.paymentMethod !== "card" && t.status !== "paid" ? `<button class="small-btn" data-pay-tx="${t.id}">${t.type === "income" ? "Recebi" : "Paguei"}</button>${t.type === "expense" && t.status !== "unpaid" ? `<button class="small-btn" data-unpaid-tx="${t.id}">Não paguei</button>` : ""}` : ""}${isCardPayment(t) ? "" : `<button class="small-btn" data-edit-tx="${t.parentId || t.id}"${t.parentId ? ' title="Edita a compra parcelada inteira"' : ""}>Editar</button>`}<button class="small-btn btn-danger" data-delete-tx="${t.parentId || t.id}"${t.parentId ? ' title="Remove a compra parcelada inteira"' : ""}>Remover</button></div></td></tr>`;
+  return `<tr><td>${fmtDate(t.paymentMethod === "card" ? t.entryDate : t.dueDate || t.entryDate)}</td><td><strong>${esc(t.description)}</strong>${isFixed(t) ? `<span class="badge fixed">Fixa${t.recurrenceId ? " • " + fmtDate(t.dueDate).slice(3) : ""}</span>` : ""}</td><td>${typeLabel(t.type)}</td><td${canInlineEdit(t) ? ` class="inline-edit" data-inline-cat="${t.id}" title="Clique para trocar a categoria"` : ""}>${esc(categoryName(t.categoryId))}</td><td>${t.paymentMethod === "card" ? "Cartão" : isCardPayment(t) ? "Conta → " + esc(cards.find((c) => c.id === t.cardId)?.name || "cartão") : "Conta"}</td><td class="money${canInlineEdit(t) ? " inline-edit" : ""}"${canInlineEdit(t) ? ` data-inline-amount="${t.id}" title="Clique para corrigir o valor"` : ""}>${money(t.amountCents)}</td><td>${t.paymentMethod === "card" && t.installments > 1 && !t.generatedFromCard ? (transactions.filter((x) => x.parentId === t.id).length && transactions.filter((x) => x.parentId === t.id).every((x) => x.status === "paid") ? '<span class="badge green">Parcelas pagas</span>' : '<span class="badge gray">Parcelado</span>') : isCardPayment(t) ? `<span class="badge green">Fatura ${esc(invoiceLabel(t.invoiceKey))}</span>` : isForecast(t) ? `<span class="badge gray">Previsão</span> <button class="small-btn" data-post-tx="${t.id}">Lançar na fatura</button>` : t.paymentMethod === "card" ? (t.status === "paid" ? '<span class="badge green">Fatura paga</span>' : cardItemBadge(t)) : statusBadge(t.status, t)}</td><td><div class="actions">${!isCardPayment(t) && t.paymentMethod !== "card" && t.status !== "paid" ? `<button class="small-btn" data-pay-tx="${t.id}">${t.type === "income" ? "Recebi" : "Paguei"}</button>${t.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${t.id}" data-from-month="${t.postponedTo || monthKey(t.dueDate)}" title="Joga para o mês seguinte, marcada como atrasada">Adiar</button>` : ""}` : ""}${isCardPayment(t) ? "" : `<button class="small-btn" data-edit-tx="${t.parentId || t.id}"${t.parentId ? ' title="Edita a compra parcelada inteira"' : ""}>Editar</button>`}<button class="small-btn btn-danger" data-delete-tx="${t.parentId || t.id}"${t.parentId ? ' title="Remove a compra parcelada inteira"' : ""}>Remover</button></div></td></tr>`;
 }
 const txFilters = {
   account: { status: "all", month: "all", year: "all" },
@@ -1334,12 +1390,16 @@ function transactionsHTML() {
       "value-desc": (a, b) => b.amountCents - a.amountCents,
       "date-desc": (a, b) => (b.dueDate || "").localeCompare(a.dueDate || ""),
       "date-asc": (a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""),
+      "name-asc": (a, b) => (a.description || "").localeCompare(b.description || "", "pt-BR", { sensitivity: "base" }),
+      "name-desc": (a, b) => (b.description || "").localeCompare(a.description || "", "pt-BR", { sensitivity: "base" }),
+      "cat-asc": (a, b) => categoryName(a.categoryId).localeCompare(categoryName(b.categoryId), "pt-BR", { sensitivity: "base" }) || a.amountCents - b.amountCents,
     },
+    catOk = (t) => txCategoryFilter === "all" || t.categoryId === txCategoryFilter,
     sortFn = sorters[transactionsSort] || sorters["value-asc"],
-    incomeAll = transactions.filter((t) => t.type === "income" && !(t.recurrenceId && (t.competence || "") > curMonth)),
-    accountAll = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card"),
+    incomeAll = transactions.filter((t) => t.type === "income" && catOk(t) && !(t.recurrenceId && (t.competence || "") > curMonth)),
+    accountAll = transactions.filter((t) => t.type === "expense" && catOk(t) && t.paymentMethod !== "card"),
     // Cartão: mostra cada parcela (cai em uma fatura) em vez da compra-mãe, para o filtro de mês funcionar.
-    cardAll = transactions.filter((t) => isCardItem(t) || isCardPayment(t)),
+    cardAll = transactions.filter((t) => (isCardItem(t) && catOk(t)) || (isCardPayment(t) && txCategoryFilter === "all")),
     groups = [
       { title: "Receitas", sub: "Salário, renda extra e reembolsos", items: incomeAll, all: incomeAll },
       {
@@ -1358,7 +1418,7 @@ function transactionsHTML() {
       },
     ],
     head = '<thead><tr><th>Data</th><th>Descrição</th><th>Tipo</th><th>Categoria</th><th>Meio</th><th>Valor</th><th>Situação</th><th></th></tr></thead>';
-  return `<div class="toolbar"><div><div class="section-sub">Sem filtro de mês, contas fixas mostram até o mês atual. Escolha um mês para ver os meses seguintes.</div></div><div class="actions"><label class="period-filter">Ordenar por<select id="tx-sort"><option value="value-asc" ${transactionsSort === "value-asc" ? "selected" : ""}>Valor (menor → maior)</option><option value="value-desc" ${transactionsSort === "value-desc" ? "selected" : ""}>Valor (maior → menor)</option><option value="date-desc" ${transactionsSort === "date-desc" ? "selected" : ""}>Data (mais recente)</option><option value="date-asc" ${transactionsSort === "date-asc" ? "selected" : ""}>Data (mais antiga)</option></select></label><button class="btn btn-primary" data-open="transaction-dialog">＋ Novo lançamento</button></div></div>${groups
+  return `<div class="toolbar"><div><div class="section-sub">Sem filtro de mês, contas fixas mostram até o mês atual. Escolha um mês para ver os meses seguintes.</div></div><div class="actions"><label class="period-filter">Ordenar por<select id="tx-sort"><option value="value-asc" ${transactionsSort === "value-asc" ? "selected" : ""}>Valor (menor → maior)</option><option value="value-desc" ${transactionsSort === "value-desc" ? "selected" : ""}>Valor (maior → menor)</option><option value="date-desc" ${transactionsSort === "date-desc" ? "selected" : ""}>Data (mais recente)</option><option value="date-asc" ${transactionsSort === "date-asc" ? "selected" : ""}>Data (mais antiga)</option><option value="name-asc" ${transactionsSort === "name-asc" ? "selected" : ""}>Nome (A → Z)</option><option value="name-desc" ${transactionsSort === "name-desc" ? "selected" : ""}>Nome (Z → A)</option><option value="cat-asc" ${transactionsSort === "cat-asc" ? "selected" : ""}>Categoria (A → Z)</option></select></label><label class="period-filter">Categoria<select id="tx-cat"><option value="all">Todas</option>${categories.map((c) => `<option value="${c.id}" ${c.id === txCategoryFilter ? "selected" : ""}>${esc(c.name)}${c.type === "income" ? " (receita)" : ""}</option>`).join("")}</select></label><button class="btn btn-primary" data-open="transaction-dialog">＋ Novo lançamento</button></div></div>${groups
     .map(
       (g) => `<section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>${g.title}</h2><div class="section-sub">${g.sub}</div></div><span class="badge gray">${g.items.length} • ${money(g.items.filter((t) => !isForecast(t) && !isCardPayment(t)).reduce((s, t) => s + t.amountCents, 0))}</span></div>${g.kind ? txFilterBar(g.kind, g.all) : ""}<div class="table-wrap"><table>${head}<tbody>${[...g.items].sort(sortFn).map(txRowHTML).join("") || '<tr><td colspan="8" class="empty">Nenhum lançamento com esses filtros.</td></tr>'}</tbody></table></div></section>`,
     )
@@ -1395,6 +1455,23 @@ function bankLogo(bank) {
       ? "assets/itau.png"
       : "";
 }
+// V2.2: mostra de onde vem o "limite utilizado", fatura por fatura.
+function limitExplainHTML(c) {
+  const b = cardUsedBreakdown(c.id),
+    invs = cardInvoiceKeys(c.id)
+      .map((k) => buildInvoice(c, k, null, true))
+      .filter((i) => i.outstanding > 0);
+  const rows = invs.map((i) => `<div class="stat-line"><span>Fatura ${esc(invoiceLabel(i.key))} ${invoiceBadge(i.status)}</span><strong>${money(i.outstanding)}</strong></div>`).join("");
+  const warn = b.mode === "legacy"
+    ? `<div class="notice red" style="margin:8px 0">Este cartão usa o ajuste antigo (${b.delta > 0 ? "+" : "−"}${money(Math.abs(b.delta))}, feito em ${fmtDate(c.calibratedAt)}). Ele conta em dobro as compras antigas cadastradas depois do ajuste. Toque em <strong>Ajustar pelo banco</strong> de novo com o disponível de hoje para corrigir.</div>`
+    : "";
+  const tail = b.mode === "bank"
+    ? `<div class="stat-line"><span>Utilizado no banco em ${fmtDate(c.calibratedAt)}</span><strong>${money(b.bank)}</strong></div><div class="stat-line"><span>Compras − pagamentos lançados depois</span><strong>${b.delta >= 0 ? "+" : "−"}${money(Math.abs(b.delta))}</strong></div>`
+    : b.mode === "legacy"
+      ? `<div class="stat-line"><span>Ajuste antigo</span><strong>${b.delta >= 0 ? "+" : "−"}${money(Math.abs(b.delta))}</strong></div>`
+      : "";
+  return `${warn}<details class="limit-explain"><summary>Como o utilizado é calculado</summary>${b.mode === "bank" ? '<div class="row-meta" style="margin:6px 0">Partimos do número do banco no dia do ajuste. As faturas abaixo são só para conferência.</div>' : '<div class="row-meta" style="margin:6px 0">Soma do que está em aberto em cada fatura (inclui parcelas futuras, como o banco faz). Fatura antiga que você já pagou no banco mas não registrou aqui conta como em aberto.</div>'}${rows || '<div class="row-meta">Nenhuma fatura em aberto.</div>'}${b.mode !== "bank" ? `<div class="stat-line"><span>Soma das faturas</span><strong>${money(b.entries)}</strong></div>` : ""}${tail}<div class="stat-line"><span><strong>Limite utilizado</strong></span><strong>${money(b.used)}</strong></div></details>`;
+}
 function cardsHTML() {
   const totalSpend = cards.reduce((sum, c) => sum + cardUsedCents(c.id), 0);
   return `<div class="toolbar"><div class="section-sub">Cadastre e gerencie seus cartões. Limite disponível é uma estimativa com base nas compras registradas no PFS.</div><button class="btn btn-primary" data-open="card-dialog">＋ Novo cartão</button></div>
@@ -1408,12 +1485,12 @@ function cardsHTML() {
            return `<div class="card"><div class="account-brand">${logo ? `<img class="bank-logo" src="${logo}" alt="Logo ${esc(c.bank)}">` : ""}<div><div class="kpi-label">${esc(c.bank || "Instituição")}</div><div class="row-title">${esc(c.name)}</div></div></div><div class="card-info-big"><div class="kpi-foot">Limite total: <strong>${money(c.limitCents || 0)}</strong></div><div class="kpi-foot">Limite utilizado: <strong>${money(spent)}</strong></div><div class="kpi-foot">Disponível estimado: <strong>${money(available)}</strong></div>${(() => {
              const open = buildInvoice(c, currentInvoiceKey(c)),
                closed = allInvoices().filter((i) => i.card.id === c.id && (i.status === "closed" || i.status === "overdue"));
-             return `<div class="kpi-foot" style="border-top:1px solid var(--line);padding-top:8px">Fatura atual (aberta): <strong>${money(open.outstanding)}</strong> <span style="font-size:12px;color:var(--slate)">• fecha ${fmtDate(open.closing).slice(0, 5)}, vence ${fmtDate(open.due).slice(0, 5)}</span></div>${closed
+             return `<div class="kpi-foot navable" data-nav="invoices" data-nav-card="${c.id}" data-nav-key="${open.key}" title="Abrir esta fatura" style="border-top:1px solid var(--line);padding-top:8px">Fatura atual (aberta): <strong>${money(open.outstanding)}</strong> <span style="font-size:12px;color:var(--slate)">• fecha ${fmtDate(open.closing).slice(0, 5)}, vence ${fmtDate(open.due).slice(0, 5)}</span></div>${closed
                .map(
-                 (i) => `<div class="kpi-foot" style="color:${i.status === "overdue" ? "#b82d2d" : "var(--ink)"}">Fatura fechada ${i.status === "overdue" ? "vencida" : "a pagar"}: <strong>${money(i.outstanding)}</strong> <span style="font-size:12px;color:var(--slate)">• vence ${fmtDate(i.due).slice(0, 5)}</span></div>`,
+                 (i) => `<div class="kpi-foot navable" data-nav="invoices" data-nav-card="${c.id}" data-nav-key="${i.key}" title="Abrir esta fatura" style="color:${i.status === "overdue" ? "#b82d2d" : "var(--ink)"}">Fatura fechada ${i.status === "overdue" ? "vencida" : "a pagar"}: <strong>${money(i.outstanding)}</strong> <span style="font-size:12px;color:var(--slate)">• vence ${fmtDate(i.due).slice(0, 5)}</span></div>`,
                )
                .join("")}`;
-           })()}${c.usedOffsetCents ? `<div class="kpi-foot" style="font-size:12px;color:var(--slate)">Ajustado pelo banco em ${fmtDate(c.calibratedAt)}: ${c.usedOffsetCents > 0 ? "+" : "−"}${money(Math.abs(c.usedOffsetCents))} no utilizado (diferença entre o banco e os seus lançamentos)</div>` : ""}<div class="kpi-foot">Fecha dia <strong>${c.closingDay || "—"}</strong> • Vence dia <strong>${c.dueDay || "—"}</strong></div></div><div class="actions" style="margin-top:12px"><button class="small-btn" data-edit-card="${c.id}">Editar</button><button class="small-btn" data-calibrate-card="${c.id}">Ajustar pelo banco</button>${c.usedOffsetCents ? `<button class="small-btn" data-uncalibrate-card="${c.id}">Remover ajuste</button>` : ""}<button class="small-btn btn-danger" data-delete-card="${c.id}">Excluir</button></div></div>`;
+           })()}${limitExplainHTML(c)}<div class="kpi-foot">Fecha dia <strong>${c.closingDay || "—"}</strong> • Vence dia <strong>${c.dueDay || "—"}</strong></div></div><div class="actions" style="margin-top:12px"><button class="small-btn" data-edit-card="${c.id}">Editar</button><button class="small-btn" data-calibrate-card="${c.id}">Ajustar pelo banco</button>${c.usedOffsetCents || c.calAt ? `<button class="small-btn" data-uncalibrate-card="${c.id}">Remover ajuste</button>` : ""}<button class="small-btn btn-danger" data-delete-card="${c.id}">Excluir</button></div></div>`;
          })
          .join("")}</div>`
      : '<div class="card empty">Nenhum cartão cadastrado. Clique em “Novo cartão” para começar.</div>'
@@ -1484,14 +1561,14 @@ function invoicesHTML() {
 <section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Teto de gasto na fatura aberta</h2><div class="section-sub">Defina quanto aceita gastar por fatura em cada cartão. Parcelas de compras antigas já contam contra o teto.</div></div><div class="kpi-value" style="margin:0">${money(totOpen)} <span class="muted" style="font-size:13px;font-weight:400">/ ${totBudget ? money(totBudget) : "sem teto"}</span></div></div>
 <div class="table-wrap"><table><thead><tr><th>Cartão</th><th>Fatura aberta</th><th>Fecha em</th><th>Gasto</th><th>Teto</th><th>Pode gastar</th><th>Por dia até fechar</th><th></th></tr></thead><tbody>${budgetRows
     .map(
-      (r) => `<tr><td><strong>${esc(r.c.name)}</strong>${cardHasCycle(r.c) ? "" : '<div class="row-meta" style="color:#b82d2d">Sem fechamento/vencimento</div>'}</td><td>${invoiceLabel(r.key)}<div class="row-meta">vence ${fmtDate(r.inv.due)}</div></td><td>${fmtDate(r.inv.closing)}<div class="row-meta">${r.days} dia(s)</div></td><td class="money">${money(r.inv.total)}<div class="row-meta">${money(r.newSpend)} novas • ${money(r.oldInstallments)} parcelas antigas</div><div class="ratio-track" style="margin-top:6px"><span style="width:${r.pct}%;background:${r.color}"></span></div></td><td><input class="budget-input" data-money data-card-budget="${r.c.id}" value="${r.budget ? maskBRL(String(r.budget)) : ""}" placeholder="0,00" inputmode="numeric" style="width:110px"></td><td class="money ${r.budget ? (r.left >= 0 ? "positive" : "negative") : ""}">${r.budget ? money(r.left) : "—"}</td><td class="money"><strong>${r.budget ? money(r.perDay) : "—"}</strong></td><td><button class="small-btn" data-save-budget="${r.c.id}">Salvar teto</button></td></tr>`,
+      (r) => `<tr><td><strong>${esc(r.c.name)}</strong>${cardHasCycle(r.c) ? "" : '<div class="row-meta" style="color:#b82d2d">Sem fechamento/vencimento</div>'}</td><td>${invoiceLabel(r.key)}<div class="row-meta">vence ${fmtDate(r.inv.due)}</div></td><td>${fmtDate(r.inv.closing)}<div class="row-meta">${r.days} dia(s)</div></td><td class="money">${money(r.inv.total)}<div class="row-meta">${money(r.newSpend)} novas • ${money(r.oldInstallments)} parcelas antigas</div>${r.inv.paid ? `<div class="row-meta positive">Já abatido: ${money(r.inv.paid)} • falta ${money(r.inv.outstanding)}</div>` : ""}<div class="ratio-track" style="margin-top:6px"><span style="width:${r.pct}%;background:${r.color}"></span></div></td><td><input class="budget-input" data-money data-card-budget="${r.c.id}" value="${r.budget ? maskBRL(String(r.budget)) : ""}" placeholder="0,00" inputmode="numeric" style="width:110px"></td><td class="money ${r.budget ? (r.left >= 0 ? "positive" : "negative") : ""}">${r.budget ? money(r.left) : "—"}</td><td class="money"><strong>${r.budget ? money(r.perDay) : "—"}</strong></td><td><div class="actions"><button class="small-btn" data-save-budget="${r.c.id}">Salvar teto</button><button class="small-btn" data-pay-invoice="${r.c.id}|${r.key}">Abater valor</button></div></td></tr>`,
     )
     .join("")}</tbody></table></div></section>
 <div class="grid kpis">
 <div class="card kpi"><div class="kpi-label">Faturas abertas (todos os cartões)</div><div class="kpi-value">${money(totOpen)}</div><div class="kpi-foot">Ainda recebendo compras</div><div class="kpi-accent"></div></div>
 <div class="card kpi ${closedOpenTotal ? "red" : "green"}"><div class="kpi-label">Fechadas a pagar / vencidas</div><div class="kpi-value ${closedOpenTotal ? "negative" : ""}">${money(closedOpenTotal)}</div><div class="kpi-foot">${closedOpen.length} fatura(s)</div><div class="kpi-accent"></div></div>
 <div class="card kpi yellow"><div class="kpi-label">Já comprometido nas próximas ${horizon} faturas</div><div class="kpi-value">${money(futureTotal)}</div><div class="kpi-foot">Parcelas que você já deve, sem nenhuma compra nova</div><div class="kpi-accent"></div></div>
-<div class="card kpi"><div class="kpi-label">Limite utilizado estimado</div><div class="kpi-value">${money(cards.reduce((s, c) => s + cardUsedCents(c.id), 0))}</div><div class="kpi-foot">de ${money(cards.reduce((s, c) => s + (c.limitCents || 0), 0))} de limite total</div><div class="kpi-accent"></div></div></div>
+<div class="card kpi navable" data-nav="cards" title="Abrir cartões"><div class="kpi-label">Limite utilizado estimado</div><div class="kpi-value">${money(cards.reduce((s, c) => s + cardUsedCents(c.id), 0))}</div><div class="kpi-foot">de ${money(cards.reduce((s, c) => s + (c.limitCents || 0), 0))} de limite total</div><div class="kpi-accent"></div></div></div>
 <section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Parcelas comprometidas por mês</h2><div class="section-sub">Soma de todos os cartões, por mês de vencimento</div></div></div><div class="list-stack">${future
     .map(
       (f) => `<div class="stat-line"><span style="min-width:150px">${esc(f.label)}</span><div class="ratio-track" style="flex:1;margin:0 14px"><span style="width:${(f.value / futureMax) * 100}%;background:#566575"></span></div><strong class="money">${money(f.value)}</strong></div>`,
@@ -1505,7 +1582,7 @@ function invoicesHTML() {
     .join("")}</tbody></table></div></section>
 <section class="card"><div class="section-head"><div><h2>Fatura ${esc(card.name)} • ${invoiceLabel(sel.key)}</h2><div class="section-sub">Fecha ${fmtDate(sel.closing)} • vence ${fmtDate(sel.due)}</div></div>${invoiceBadge(sel.status)}</div>
 <div class="card-summary"><div><span>Total</span><strong>${money(sel.total)}</strong></div><div><span>Pago</span><strong>${money(sel.paid)}</strong></div><div><span>Em aberto</span><strong>${money(sel.outstanding)}</strong></div></div>
-${sel.outstanding > 0 ? `<div style="margin:12px 0"><button class="btn btn-primary" data-pay-invoice="${card.id}|${sel.key}">Pagar fatura</button>${sel.status === "open" ? ' <span class="row-meta">A fatura ainda está aberta; pagar agora é adiantamento.</span>' : ""}</div>` : ""}
+${sel.outstanding > 0 ? `<div style="margin:12px 0"><button class="btn btn-primary" data-pay-invoice="${card.id}|${sel.key}">${sel.status === "open" || sel.status === "future" ? "Abater / adiantar valor" : "Pagar fatura"}</button>${sel.status === "open" ? ' <span class="row-meta">A fatura ainda está aberta: o valor pago agora é abatido dela e libera limite.</span>' : ""}</div>` : ""}
 ${(() => {
     const checked = sel.items.filter((t) => t.checked),
       checkedSum = checked.reduce((s, t) => s + t.amountCents, 0);
@@ -1535,7 +1612,7 @@ ${sel.forecasts.length ? `<h2 style="font-size:15px;margin-top:16px">Assinaturas
       (t) => `<div class="row-item"><div><div class="row-title">${esc(t.description)}</div><div class="row-meta">Previsão • ${fmtDate(t.entryDate)}</div></div><div class="actions"><strong class="money muted">${money(t.amountCents)}</strong><button class="small-btn" data-edit-tx="${t.id}">Ajustar valor</button><button class="small-btn" data-post-tx="${t.id}">Lançar na fatura</button></div></div>`,
     )
     .join("")}</div>` : ""}
-${sel.payments.length ? `<h2 style="font-size:15px;margin-top:16px">Pagamentos</h2><div class="list-stack">${sel.payments
+${sel.payments.length ? `<h2 style="font-size:15px;margin-top:16px">Pagamentos e abatimentos</h2><div class="list-stack">${sel.payments
     .map(
       (p) => `<div class="row-item"><div><div class="row-title">${fmtDate(p.entryDate)} • ${esc(accounts.find((a) => a.id === p.accountId)?.name || "Conta removida")}</div></div><div class="actions"><strong class="money">${money(p.amountCents)}</strong><button class="small-btn btn-danger" data-delete-tx="${p.id}">Desfazer</button></div></div>`,
     )
@@ -1566,14 +1643,24 @@ function budgetHTML() {
       : '<div class="empty">Ainda não há lançamentos para consolidar.</div>'
   }</section>`;
 }
+// V2.2: parcela vencida (mês anterior ao atual) e não paga vale o valor de atraso.
+function fiesIsLate(x) {
+  return !x.paid && monthKey(x.dueDate) < monthKey(today());
+}
+function fiesAmount(x) {
+  if (x.paid && x.paidCents) return x.paidCents;
+  return fiesIsLate(x) && x.lateAmountCents ? x.lateAmountCents : x.amountCents || 0;
+}
+// Mês em que a parcela entra nas contas: o programado, ou o do vencimento.
+const fiesMonth = (x) => x.payMonth || monthKey(x.dueDate);
 function fiesInstallmentPaidCents(x) {
   return Math.min(
-    x.amountCents || 0,
-    Math.max(x.paid ? x.amountCents || 0 : 0, x.categoryPaidCents || 0),
+    fiesAmount(x),
+    Math.max(x.paid ? fiesAmount(x) : 0, x.categoryPaidCents || 0),
   );
 }
 function fiesIsPaid(x) {
-  return fiesInstallmentPaidCents(x) >= (x.amountCents || 0);
+  return !!x.paid || fiesInstallmentPaidCents(x) >= fiesAmount(x);
 }
 function allocateFiesPayment(amount, schedule) {
   let remaining = amount;
@@ -1582,12 +1669,12 @@ function allocateFiesPayment(amount, schedule) {
     .filter((x) => !x.paid)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))) {
     if (remaining <= 0) break;
-    const current = Math.min(x.amountCents, x.categoryPaidCents || 0),
-      capacity = x.amountCents - current,
+    const current = Math.min(fiesAmount(x), x.categoryPaidCents || 0),
+      capacity = fiesAmount(x) - current,
       part = Math.min(remaining, capacity);
     if (part <= 0) continue;
     x.categoryPaidCents = current + part;
-    x.categoryPaidAt = x.categoryPaidCents >= x.amountCents ? today() : null;
+    x.categoryPaidAt = x.categoryPaidCents >= fiesAmount(x) ? today() : null;
     remaining -= part;
     updated.push(x);
   }
@@ -1671,33 +1758,120 @@ function goalsHTML() {
   }</div>`;
 }
 function fiesHTML() {
-  const fullyPaid = fies.filter(fiesIsPaid),
-    partial = fies.filter(
-      (x) => fiesInstallmentPaidCents(x) > 0 && !fiesIsPaid(x),
-    ),
-    open = fies.filter((x) => !fiesIsPaid(x)),
-    paidTotal = fies.reduce((sum, x) => sum + fiesInstallmentPaidCents(x), 0),
+  const cur = monthKey(today()),
+    sorted = [...fies].sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+    paid = sorted.filter(fiesIsPaid),
+    open = sorted.filter((x) => !fiesIsPaid(x)),
+    late = open.filter(fiesIsLate),
+    lateUnscheduled = late.filter((x) => !x.payMonth),
+    future = open.filter((x) => !fiesIsLate(x)),
+    scheduled = open.filter((x) => x.payMonth),
+    byMonth = {};
+  for (const x of open) {
+    if (!x.payMonth && fiesIsLate(x)) continue;
+    const m = fiesMonth(x);
+    (byMonth[m] ||= []).push(x);
+  }
+  const monthOpts = Array.from({ length: 25 }, (_, i) => shiftMonth(cur, i)),
     totals = fiesPaymentTotals(),
-    allocationNotice =
-      totals.difference === 0
-        ? `<div class="notice green">Todos os pagamentos lançados na categoria <strong>FIES</strong> estão distribuídos no cronograma.</div>`
-        : `<div class="notice red">Valor pago na categoria <strong>FIES</strong>: ${money(totals.recorded)} • Distribuído nas parcelas: ${money(totals.allocated)} • ${totals.difference > 0 ? `faltando distribuir: ${money(totals.difference)}` : `distribuído acima dos pagamentos lançados: ${money(-totals.difference)}`}</div>`;
-  return `<div class="toolbar"><div class="section-sub">Cadastre ou importe seu cronograma. Registre cada pagamento como despesa na categoria FIES; depois distribua no cronograma para acompanhar as parcelas pagas.</div><div class="actions"><button class="btn btn-quiet" data-trigger-fies-import>Importar cronograma CSV</button><button class="btn btn-primary" data-open="fies-dialog">＋ Adicionar parcela</button><input id="fies-import-file" class="hidden" type="file" accept=".csv,text/csv"></div></div>${allocationNotice}<div class="toolbar"><div><strong>Pagamentos disponíveis para distribuição: ${money(Math.max(0, totals.difference))}</strong></div><button class="btn btn-primary" data-distribute-fies>Distribuir pagamentos nas parcelas</button></div><div class="grid kpis"><div class="card"><div class="kpi-label">Parcelas no cronograma</div><div class="kpi-value">${fies.length}</div></div><div class="card kpi green"><div class="kpi-label">Pagas</div><div class="kpi-value">${fullyPaid.length}</div></div><div class="card kpi yellow"><div class="kpi-label">Parciais / em aberto</div><div class="kpi-value">${partial.length} / ${open.length}</div></div><div class="card"><div class="kpi-label">Total distribuído nas parcelas</div><div class="kpi-value">${money(paidTotal)}</div></div></div><section class="card"><div class="section-head"><div><h2>Cronograma FIES</h2><div class="section-sub">Os vencimentos e valores do plano permanecem registrados; pagamentos confirmados pela categoria são distribuídos da parcela mais antiga em diante.</div></div></div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor previsto</th><th>Valor pago</th><th>Saldo</th><th>Situação</th></tr></thead><tbody>${
-    [...fies]
-      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    planMonths = Object.keys(byMonth).sort().slice(0, 6);
+  const head = `<div class="toolbar"><div class="section-sub">Parcelas vencidas e não pagas valem o valor de atraso. Em "Pagar em", escolha o mês em que vai pagar cada parcela: ela soma nas contas daquele mês. Programe várias no mesmo mês, se quiser.</div><div class="actions"><button class="btn btn-quiet" data-open="fies-gen-dialog">Gerar cronograma</button><button class="btn btn-quiet" data-open="fies-dialog">＋ Parcela avulsa</button></div></div>`;
+  if (!fies.length)
+    return head + `<div class="card empty">Nenhuma parcela cadastrada. Toque em <strong>Gerar cronograma</strong> para criar as parcelas de uma vez.</div>`;
+  const legacy = totals.difference > 0
+    ? `<div class="notice">Há ${money(totals.difference)} pagos na categoria FIES (lançamentos antigos) que não estão em nenhuma parcela. <button class="small-btn" data-distribute-fies>Distribuir nas parcelas mais antigas</button></div>`
+    : "";
+  return head + legacy + `<div class="grid kpis">
+<div class="card kpi red"><div class="kpi-label">Atrasadas</div><div class="kpi-value negative">${late.length}</div><div class="kpi-foot">${money(late.reduce((s, x) => s + fiesAmount(x), 0))} • ${lateUnscheduled.length} sem mês programado</div><div class="kpi-accent"></div></div>
+<div class="card kpi yellow"><div class="kpi-label">A vencer</div><div class="kpi-value">${future.length}</div><div class="kpi-foot">${money(future.reduce((s, x) => s + fiesAmount(x), 0))}</div><div class="kpi-accent"></div></div>
+<div class="card kpi green"><div class="kpi-label">Pagas</div><div class="kpi-value">${paid.length} de ${fies.length}</div><div class="kpi-foot">${money(paid.reduce((s, x) => s + fiesInstallmentPaidCents(x), 0))} pagos</div><div class="kpi-accent"></div></div>
+<div class="card kpi"><div class="kpi-label">Saldo devedor</div><div class="kpi-value">${money(open.reduce((s, x) => s + fiesAmount(x), 0))}</div><div class="kpi-foot">Atrasadas pelo valor de atraso</div><div class="kpi-accent"></div></div></div>
+<section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Plano de pagamento</h2><div class="section-sub">Quanto do FIES entra nas contas de cada mês (programadas + a parcela do mês)</div></div></div>${planMonths.length ? planMonths.map((m) => `<div class="stat-line"><span>${invoiceLabel(m)} <span class="muted">• ${byMonth[m].length} parcela(s)</span></span><strong class="money">${money(byMonth[m].reduce((s, x) => s + fiesAmount(x), 0))}</strong></div>`).join("") : '<div class="empty">Nada programado.</div>'}${lateUnscheduled.length ? `<div class="row-meta" style="margin-top:8px">${lateUnscheduled.length} parcela(s) atrasada(s) ainda sem mês programado não entram nas contas de nenhum mês.</div>` : ""}</section>
+<section class="card"><div class="section-head"><div><h2>Cronograma FIES</h2><div class="section-sub">${fies.length} parcelas</div></div><label class="period-filter">Mostrar<select id="fies-show"><option value="open" ${fiesShow === "open" ? "selected" : ""}>Em aberto</option><option value="all" ${fiesShow === "all" ? "selected" : ""}>Todas</option><option value="paid" ${fiesShow === "paid" ? "selected" : ""}>Pagas</option></select></label></div><div class="table-wrap"><table><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th>Pagar em</th><th></th></tr></thead><tbody>${
+    sorted
+      .filter((x) => fiesShow === "all" || (fiesShow === "paid" ? fiesIsPaid(x) : !fiesIsPaid(x)))
       .map((x) => {
-        const paidCents = fiesInstallmentPaidCents(x),
-          balance = Math.max(0, x.amountCents - paidCents),
-          badge = fiesIsPaid(x)
-            ? '<span class="badge green">Paga</span>'
-            : paidCents
-              ? '<span class="badge yellow">Parcial</span>'
-              : '<span class="badge yellow">Pendente</span>';
-        return `<tr><td>${esc(x.label)}</td><td>${fmtDate(x.dueDate)}</td><td class="money">${money(x.amountCents)}</td><td class="money">${money(paidCents)}</td><td class="money">${money(balance)}</td><td>${badge}</td></tr>`;
+        const isPaid = fiesIsPaid(x),
+          badge = isPaid
+            ? `<span class="badge green">Paga${x.paidAt ? " " + fmtDate(x.paidAt).slice(0, 5) : ""}</span>`
+            : fiesIsLate(x)
+              ? '<span class="badge red">Atrasada</span>'
+              : '<span class="badge yellow">A vencer</span>';
+        return `<tr><td>${esc(x.label)}</td><td>${fmtDate(x.dueDate)}</td><td class="money">${money(fiesAmount(x))}${!isPaid && fiesIsLate(x) && x.lateAmountCents ? `<div class="row-meta">em dia: ${money(x.amountCents)}</div>` : ""}</td><td>${badge}</td><td>${isPaid ? "—" : `<select data-fies-month="${x.id}" aria-label="Mês de pagamento de ${esc(x.label)}"><option value="">${fiesIsLate(x) ? "Não programada" : "No vencimento"}</option>${monthOpts.map((m) => `<option value="${m}" ${x.payMonth === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select>`}</td><td>${isPaid ? `<button class="small-btn" data-unpay-fies="${x.id}">Desfazer</button>` : `<button class="small-btn" data-fies-pay="${x.id}">Paguei</button>`}</td></tr>`;
       })
-      .join("") ||
-    '<tr><td colspan="6" class="empty">Adicione parcelas do seu plano ou importe um cronograma CSV.</td></tr>'
+      .join("") || '<tr><td colspan="6" class="empty">Nenhuma parcela neste filtro.</td></tr>'
   }</tbody></table></div></section>`;
+}
+let fiesShow = "open";
+async function ensureFiesCategory() {
+  let cat = categories.find((c) => c.type === "expense" && c.name.toLocaleLowerCase("pt-BR") === "fies");
+  if (!cat) {
+    cat = { id: uuid(), name: "FIES", type: "expense", active: true, createdAt: new Date().toISOString() };
+    await put("categories", cat);
+    categories.push(cat);
+  }
+  return cat;
+}
+function openFiesPay(id) {
+  const x = fies.find((y) => y.id === id);
+  if (!x) return;
+  if (!accounts.length) { alert("Cadastre a conta bancária de onde sai o pagamento."); return; }
+  const f = document.querySelector("#fies-pay-form");
+  f.reset();
+  f.elements.id.value = x.id;
+  f.elements.accountId.innerHTML = accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
+  f.elements.amount.value = maskBRL(String(fiesAmount(x)));
+  f.elements.paidDate.value = today();
+  document.querySelector("#fies-pay-title").textContent = `Pagar FIES • ${x.label}`;
+  document.querySelector("#fies-pay-dialog").showModal();
+}
+async function saveFiesPay(e) {
+  e.preventDefault();
+  const f = new FormData(e.target),
+    x = fies.find((y) => y.id === f.get("id")),
+    amount = cents(f.get("amount")),
+    date = f.get("paidDate") || today();
+  if (!x || amount <= 0) return;
+  const cat = await ensureFiesCategory();
+  await put("transactions", {
+    id: uuid(), type: "expense", description: `FIES • ${x.label}`, categoryId: cat.id,
+    amountCents: amount, originalAmountCents: amount, paymentMethod: "account", accountId: f.get("accountId"),
+    cardId: null, installments: 1, entryDate: date, dueDate: date, competence: date.slice(0, 7),
+    status: "paid", paidAt: date, generatedFromCard: false, fiesId: x.id,
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  });
+  Object.assign(x, { paid: true, paidAt: date, paidCents: amount, categoryPaidCents: amount, payMonth: null });
+  await put("fiesInstallments", x);
+  await refresh();
+  document.querySelector("#fies-pay-dialog").close();
+  render();
+}
+async function saveFiesGen(e) {
+  e.preventDefault();
+  const f = new FormData(e.target),
+    first = f.get("firstDate"),
+    n = Math.max(1, Math.min(600, Number(f.get("count")) || 0)),
+    normal = cents(f.get("amount")),
+    lateV = cents(f.get("lateAmount")) || normal;
+  if (!first || normal <= 0) { alert("Preencha o primeiro vencimento e o valor."); return; }
+  const keepPaid = fies.filter(fiesIsPaid),
+    paidMonths = new Set(keepPaid.map((x) => monthKey(x.dueDate))),
+    toDelete = fies.filter((x) => !fiesIsPaid(x));
+  if (fies.length && !confirm(`Isso substitui as ${toDelete.length} parcela(s) em aberto do cronograma atual${keepPaid.length ? ` (as ${keepPaid.length} pagas ficam)` : ""} por ${n} parcelas novas. Continuar?`)) return;
+  for (const x of toDelete) await del("fiesInstallments", x.id);
+  const pad = String(n).length;
+  for (let i = 0; i < n; i++) {
+    const due = addMonthsClamped(first, i);
+    if (paidMonths.has(monthKey(due))) continue;
+    await put("fiesInstallments", {
+      id: uuid(), label: `Parcela ${String(i + 1).padStart(pad, "0")}/${n}`, dueDate: due,
+      amountCents: normal, lateAmountCents: lateV, paid: false, categoryPaidCents: 0, payMonth: null,
+      createdAt: new Date().toISOString(),
+    });
+  }
+  await refresh();
+  document.querySelector("#fies-gen-dialog").close();
+  render();
 }
 function categoriesHTML() {
   return `<section class="card"><h2>Resumo por categoria</h2><div class="section-sub">Selecione uma categoria para ver receitas/despesas registradas no mês e no ano atual.</div><div class="category-chips" style="margin-top:16px">${categories
@@ -1984,13 +2158,45 @@ function bindView() {
         }
       }),
   );
+  document.querySelectorAll("[data-fies-pay]").forEach((b) => (b.onclick = () => openFiesPay(b.dataset.fiesPay)));
+  document.querySelectorAll("[data-fies-month]").forEach(
+    (sel) =>
+      (sel.onchange = async () => {
+        const x = fies.find((y) => y.id === sel.dataset.fiesMonth);
+        if (!x) return;
+        x.payMonth = sel.value || null;
+        await put("fiesInstallments", x);
+        await refresh();
+        const y = window.scrollY;
+        render();
+        window.scrollTo(0, y);
+      }),
+  );
+  const fiesShowSel = document.querySelector("#fies-show");
+  if (fiesShowSel) fiesShowSel.onchange = () => { fiesShow = fiesShowSel.value; render(); };
+  document.querySelectorAll("[data-postpone-fies]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const x = fies.find((y) => y.id === b.dataset.postponeFies);
+        if (!x) return;
+        x.payMonth = shiftMonth(b.dataset.fromMonth || fiesMonth(x), 1);
+        await put("fiesInstallments", x);
+        await refresh();
+        render();
+      }),
+  );
   document.querySelectorAll("[data-unpay-fies]").forEach(
     (b) =>
       (b.onclick = async () => {
         const x = fies.find((x) => x.id === b.dataset.unpayFies);
         if (x) {
+          const linked = transactions.filter((t) => t.fiesId === x.id);
+          if (!confirm(`Desfazer o pagamento de ${x.label}?${linked.length ? " O lançamento de pagamento na conta também será removido." : ""}`)) return;
+          for (const t of linked) await del("transactions", t.id);
           x.paid = false;
           x.paidAt = null;
+          x.paidCents = 0;
+          x.categoryPaidCents = 0;
           await put("fiesInstallments", x);
           await refresh();
           render();
@@ -2196,10 +2402,13 @@ function bindView() {
         f.elements.cardId.value = cardId;
         f.elements.invoiceKey.value = key;
         f.elements.accountId.innerHTML = accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("");
-        f.elements.amount.value = maskBRL(String(inv.outstanding));
+        const early = inv.status === "open" || inv.status === "future" || inv.status === "empty";
+        f.elements.amount.value = early ? "" : maskBRL(String(inv.outstanding));
         f.elements.paidDate.value = today();
-        document.querySelector("#invoice-dialog h2").textContent = `Pagar fatura ${card.name} • ${invoiceLabel(key)}`;
-        document.querySelector("#invoice-dialog-note").textContent = `Em aberto: ${money(inv.outstanding)}. Pagamento parcial é permitido; a fatura só fica paga quando o total for quitado.`;
+        document.querySelector("#invoice-dialog h2").textContent = `${early ? "Abater valor na fatura" : "Pagar fatura"} ${card.name} • ${invoiceLabel(key)}`;
+        document.querySelector("#invoice-dialog-note").textContent = early
+          ? `Fatura ainda aberta: ${money(inv.total)} em compras, ${money(inv.paid)} já abatido, falta ${money(inv.outstanding)}. O valor sai da conta escolhida, é descontado desta fatura e libera limite. Pode abater quantas vezes quiser.`
+          : `Em aberto: ${money(inv.outstanding)}. Pagamento parcial é permitido; a fatura só fica paga quando o total for quitado.`;
         document.querySelector("#invoice-dialog").showModal();
       }),
   );
@@ -2208,9 +2417,11 @@ function bindView() {
       (b.onclick = async () => {
         const t = transactions.find((x) => x.id === b.dataset.unpaidTx);
         if (!t) return;
-        if (!confirm(`Marcar "${t.description}" como não paga? Ela continua devida e vai aparecer nos próximos meses até você registrar o pagamento.`)) return;
+        const to = shiftMonth(b.dataset.fromMonth || monthKey(t.dueDate), 1);
+        if (!confirm(`Adiar "${t.description}" para ${monthName(to)}? Ela fica marcada como atrasada e soma nas contas de ${monthName(to)} até você registrar o pagamento.`)) return;
         t.status = "unpaid";
-        t.unpaidAt = today();
+        t.unpaidAt = t.unpaidAt || today();
+        t.postponedTo = to;
         t.updatedAt = new Date().toISOString();
         await put("transactions", t);
         await refresh();
@@ -2254,6 +2465,7 @@ function bindView() {
           const t = transactions.find((x) => x.id === b.dataset.postTx);
           if (!t) return;
           t.postedToInvoice = true;
+          t.postedAt = new Date().toISOString();
           t.customized = true; // não é regenerado se você editar a conta fixa original
           t.updatedAt = new Date().toISOString();
           await put("transactions", t);
@@ -2290,15 +2502,16 @@ function bindView() {
           return;
         }
         const bankUsed = c.limitCents - bankAvailable,
-          fromEntries = cardUsedFromEntries(c.id),
-          offset = bankUsed - fromEntries;
+          fromEntries = cardUsedFromEntries(c.id);
         if (
           !confirm(
-            `Banco: ${money(bankUsed)} utilizado. Seus lançamentos: ${money(fromEntries)}. Diferença: ${offset >= 0 ? "+" : "−"}${money(Math.abs(offset))}.\n\nO PFS vai somar essa diferença ao utilizado para bater com o banco. Compras novas e pagamentos de fatura continuam mexendo no limite normalmente. Confirmar?`,
+            `Banco: ${money(bankUsed)} utilizado. Seus lançamentos: ${money(fromEntries)}.\n\nA partir de agora o PFS parte do número do banco. Só compras e pagamentos NOVOS (de hoje em diante) mexem no limite. Compras antigas que você cadastrar depois não contam de novo. Confirmar?`,
           )
         )
           return;
-        c.usedOffsetCents = offset;
+        c.calBankUsedCents = bankUsed;
+        c.calAt = new Date().toISOString();
+        c.usedOffsetCents = 0;
         c.calibratedAt = today();
         c.updatedAt = new Date().toISOString();
         await put("cards", c);
@@ -2313,6 +2526,8 @@ function bindView() {
         if (!c || !confirm("Remover o ajuste e voltar a calcular o limite só pelos lançamentos?")) return;
         c.usedOffsetCents = 0;
         c.calibratedAt = null;
+        c.calAt = null;
+        c.calBankUsedCents = null;
         await put("cards", c);
         await refresh();
         render();
@@ -2370,6 +2585,12 @@ function bindView() {
   if (txSort)
     txSort.onchange = () => {
       transactionsSort = txSort.value;
+      render();
+    };
+  const txCat = document.querySelector("#tx-cat");
+  if (txCat)
+    txCat.onchange = () => {
+      txCategoryFilter = txCat.value;
       render();
     };
   const cf = document.querySelector("#category-form");
@@ -2686,6 +2907,8 @@ async function saveCard(e) {
     budgetCents: old?.budgetCents || 0,
     usedOffsetCents: old?.usedOffsetCents || 0,
     calibratedAt: old?.calibratedAt || null,
+    calAt: old?.calAt || null,
+    calBankUsedCents: old?.calBankUsedCents ?? null,
     active: true,
     createdAt: old?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -3007,6 +3230,8 @@ document.querySelector("#account-form").addEventListener("submit", saveAccount);
 document.querySelector("#card-form").addEventListener("submit", saveCard);
 document.querySelector("#goal-form").addEventListener("submit", saveGoal);
 document.querySelector("#fies-form").addEventListener("submit", saveFies);
+document.querySelector("#fies-pay-form").addEventListener("submit", saveFiesPay);
+document.querySelector("#fies-gen-form").addEventListener("submit", saveFiesGen);
 document.querySelector("#invoice-form").addEventListener("submit", saveInvoicePayment);
 // Tema: claro/escuro (lembrado neste navegador)
 function applyTheme(theme) {
@@ -3120,6 +3345,17 @@ async function bootApp() {
       `<div class="notice red">Não foi possível abrir os dados: ${esc(e.message)}.</div>`;
   }
 }
+// V2.2: números clicáveis levam para a aba certa.
+document.querySelector("#view").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-nav]");
+  if (!el || e.target.closest("button,a,input,select,textarea,summary,label")) return;
+  if (el.dataset.navCard) {
+    selectedInvoiceCard = el.dataset.navCard;
+    selectedInvoiceKey = el.dataset.navKey || null;
+  }
+  setView(el.dataset.nav);
+  window.scrollTo({ top: 0 });
+});
 // Recarrega a tela depois que chegam dados de outro aparelho.
 async function reloadFromCloud() {
   await refresh();

@@ -41,7 +41,7 @@
       </header>
       <div id="budget-alerts" class="view"></div>
       <section id="view" class="view"></section>
-      <footer class="footer">PFS V2.1 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
+      <footer class="footer">PFS V2.2 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
     </main>
   </div>
   <dialog id="transaction-dialog" class="modal">
@@ -82,6 +82,23 @@
       <div class="form-grid"><label class="wide">Nome da meta<input name="name" required placeholder="Ex.: Reserva de emergência"></label><label>Valor planejado (R$)<input name="target" type="text" inputmode="numeric" data-money required></label><label>Valor já acumulado (R$)<input name="saved" type="text" inputmode="numeric" data-money value="0,00"></label><label>Prazo desejado<input name="deadline" type="date"></label></div>
       <p class="form-note">O prazo é opcional. Sem prazo, o aporte mensal necessário ficará em branco.</p>
       <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="goal-dialog">Cancelar</button><button class="btn btn-primary">Salvar meta</button></div>
+    </form>
+  </dialog>
+  <dialog id="fies-gen-dialog" class="modal">
+    <form id="fies-gen-form" method="dialog">
+      <div class="modal-head"><div><div class="eyebrow">QUITAÇÃO FIES</div><h2>Gerar cronograma</h2></div><button type="button" class="icon-btn" data-close="fies-gen-dialog">✕</button></div>
+      <div class="form-grid"><label>Primeiro vencimento<input name="firstDate" type="date" value="2024-01-01" required></label><label>Quantidade de parcelas<input name="count" type="number" min="1" max="600" value="120" required></label><label>Valor da parcela em dia (R$)<input name="amount" type="text" inputmode="numeric" data-money value="474,00" required></label><label>Valor da parcela atrasada (R$)<input name="lateAmount" type="text" inputmode="numeric" data-money value="500,00"></label></div>
+      <p class="form-note">Parcelas com vencimento antes do mês atual e não pagas aparecem como atrasadas, com o valor de atraso. Quando um mês passa sem pagamento, a parcela daquele mês passa a valer o valor de atraso. Parcelas que você já marcou como pagas são mantidas.</p>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="fies-gen-dialog">Cancelar</button><button class="btn btn-primary">Gerar parcelas</button></div>
+    </form>
+  </dialog>
+  <dialog id="fies-pay-dialog" class="modal">
+    <form id="fies-pay-form" method="dialog">
+      <input type="hidden" name="id" value="">
+      <div class="modal-head"><div><div class="eyebrow">QUITAÇÃO FIES</div><h2 id="fies-pay-title">Pagar parcela</h2></div><button type="button" class="icon-btn" data-close="fies-pay-dialog">✕</button></div>
+      <div class="form-grid"><label>Conta de origem<select name="accountId"></select></label><label>Valor pago (R$)<input name="amount" type="text" inputmode="numeric" data-money required></label><label>Data do pagamento<input name="paidDate" type="date" required></label></div>
+      <p class="form-note">O pagamento vira uma despesa paga na categoria FIES, saindo da conta escolhida.</p>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="fies-pay-dialog">Cancelar</button><button class="btn btn-primary">Registrar pagamento</button></div>
     </form>
   </dialog>
   <dialog id="fies-dialog" class="modal">
