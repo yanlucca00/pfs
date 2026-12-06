@@ -79,6 +79,7 @@ const futState = {
   off: {}, // id -> true (tirado da simulação)
   extras: [], // {id, name, type, amountCents, from}
   variable: null,
+  newCard: null,
   car: { on: false, price: "", down: "", rate: "1,79", n: 48, start: null, insurance: "", ipva: "", fuel: "", upkeep: "" },
 };
 function futBase() {
@@ -93,14 +94,28 @@ function futBase() {
   const items = live.map((t) => ({ id: t.id, name: t.description, type: t.type, amountCents: latest(t), card: t.paymentMethod === "card", end: t.recurrenceEnd ? monthKey(t.recurrenceEnd) : null }));
   // média de gastos variáveis (não fixos, sem parcelas antigas e sem FIES) dos últimos 3 meses
   const fiesCat = categories.find((c) => c.type === "expense" && c.name.toLocaleLowerCase("pt-BR") === "fies")?.id;
-  const varOf = (k) => monthTransactions(k).filter((t) => t.type === "expense" && !isFixed(t) && !(t.generatedFromCard && (t.installmentNumber || 1) > 1) && t.categoryId !== fiesCat && !t.fiesId).reduce((s, t) => s + t.amountCents, 0);
-  const hist = [1, 2, 3].map((i) => varOf(shiftMonth(cur, -i))).filter((v) => v > 0);
-  const avgVar = hist.length ? Math.round(hist.reduce((a, b) => a + b, 0) / hist.length) : varOf(cur);
-  return { items, avgVar, histMonths: hist.length };
+  // Dia a dia = gastos NÃO fixos pagos por conta (débito/pix/dinheiro), sem FIES.
+  const varOf = (k) => monthTransactions(k).filter((t) => t.type === "expense" && t.paymentMethod !== "card" && !isFixed(t) && t.categoryId !== fiesCat && !t.fiesId).reduce((s, t) => s + t.amountCents, 0);
+  // Compras novas no cartão = compras não fixas da fatura do mês (à vista + 1ª parcela).
+  const cardNewOf = (k) => transactions.filter((t) => isCardItem(t) && !isForecast(t) && !t.recurring && !t.recurrenceId && t.invoiceKey === k && (t.installmentNumber || 1) === 1).reduce((s, t) => s + t.amountCents, 0);
+  const avgOf = (fn) => {
+    const hist = [0, 1, 2].map((i) => fn(shiftMonth(cur, -i))).filter((v) => v > 0);
+    return { v: hist.length ? Math.round(hist.reduce((a, b) => a + b, 0) / hist.length) : 0, n: hist.length };
+  };
+  const dv = avgOf(varOf), cn = avgOf(cardNewOf);
+  return { items, avgVar: dv.v, histMonths: dv.n, avgCardNew: cn.v, cardMonths: cn.n };
 }
-// Parcelas já compradas no cartão que caem na fatura do mês (só as de compras parceladas)
+// Cartão já lançado: tudo o que já está nas faturas que vencem no mês (compras e parcelas),
+// menos o que você já abateu. Assinaturas/fixas no cartão ficam em "Fixas" para não contar duas vezes.
 function futInstallments(k) {
-  return transactions.filter((t) => t.generatedFromCard && t.invoiceKey === k && t.status !== "paid").reduce((s, t) => s + t.amountCents, 0);
+  let sum = 0;
+  for (const c of cards) {
+    const inv = buildInvoice(c, k),
+      items = inv.items.filter((t) => !t.recurring && !t.recurrenceId).reduce((s, t) => s + t.amountCents, 0),
+      fixedPart = inv.total - items;
+    sum += Math.max(0, items - Math.max(0, inv.paid - fixedPart));
+  }
+  return sum;
 }
 function futFies(k) {
   return fies.filter((x) => !fiesIsPaid(x) && (x.payMonth || !fiesIsLate(x)) && fiesMonth(x) === k).reduce((s, x) => s + fiesAmount(x) - fiesInstallmentPaidCents(x), 0);
@@ -118,7 +133,8 @@ function futCar(k, start) {
 function futProject(simulated) {
   const cur = monthKey(today()), base = futBase(), start = shiftMonth(cur, 1),
     carStart = futState.car.start || start,
-    variable = simulated && futState.variable !== null ? futState.variable : base.avgVar;
+    variable = simulated && futState.variable !== null ? futState.variable : base.avgVar,
+    newCard = simulated && futState.newCard !== null ? futState.newCard : 0;
   let bal = projectedBalanceUntil(dayInMonth(cur, 31)).total;
   const startBal = bal;
   const rows = [];
@@ -140,10 +156,10 @@ function futProject(simulated) {
     const inst = futInstallments(k), fiesV = futFies(k),
       car = simulated ? futCar(k, carStart) : { pay: 0, run: 0, down: 0 },
       carTotal = car.pay + car.run + car.down,
-      out = fixed + inst + fiesV + variable + carTotal,
+      out = fixed + inst + newCard + fiesV + variable + carTotal,
       free = inc - out;
     bal += free;
-    rows.push({ k, inc, fixed, inst, fies: fiesV, variable, car: carTotal, carDown: car.down, out, free, bal });
+    rows.push({ k, inc, fixed, inst, newCard, fies: fiesV, variable, car: carTotal, carDown: car.down, out, free, bal });
   }
   return { rows, startBal, base };
 }
@@ -163,7 +179,7 @@ function futureHTML() {
     incs = base.items.filter((i) => i.type === "income"),
     exps = base.items.filter((i) => i.type === "expense").sort((a, b) => b.amountCents - a.amountCents),
     extraLine = (x) => `<div class="fut-line extra"><div class="fut-name"><strong>${esc(x.name)}</strong><span class="row-meta">${x.type === "income" ? "Receita" : "Despesa"} ${x.once ? "única" : "mensal"}${x.from ? " • a partir de " + invoiceLabel(x.from) : ""}${!x.once && x.until ? " até " + invoiceLabel(x.until) + ` (${monthsBetween(x.from, x.until)}x)` : !x.once ? " • sem fim" : ""}</span></div><span class="money">${money(x.amountCents)}</span><button class="small-btn btn-danger" data-fut-del="${x.id}">Remover</button></div>`,
-    changed = Object.keys(futState.edits).length + Object.keys(futState.off).length + futState.extras.length + (c.on ? 1 : 0) + (futState.variable !== null ? 1 : 0);
+    changed = Object.keys(futState.edits).length + Object.keys(futState.off).length + futState.extras.length + (c.on ? 1 : 0) + (futState.variable !== null ? 1 : 0) + (futState.newCard ? 1 : 0);
   return `<div class="toolbar"><div class="section-sub">Mude valores, tire ou acrescente contas e veja o que sobra nos próximos ${futState.months} meses. <strong>Nada aqui altera seus lançamentos.</strong> Parte das suas receitas e contas fixas, das parcelas que você já tem no cartão e do FIES programado.</div><div class="actions"><label class="period-filter">Horizonte<select id="fut-months">${[6, 12, 24, 36].map((m) => `<option value="${m}" ${futState.months === m ? "selected" : ""}>${m} meses</option>`).join("")}</select></label><button class="btn btn-quiet" id="fut-reset" ${changed ? "" : "disabled"}>Desfazer simulação</button></div></div>
 <div class="grid kpis">
 <div class="card kpi"><div class="kpi-label">Sobra média por mês: hoje</div><div class="kpi-value ${nowAvg < 0 ? "negative" : ""}">${money(nowAvg)}</div><div class="kpi-foot">sem nenhuma mudança</div></div>
@@ -173,7 +189,8 @@ function futureHTML() {
 <div class="grid two-col fut-cols">
 <section class="card"><h2>Receitas fixas</h2><div class="section-sub">Mude o valor para simular (ex.: ajuda de custo maior).</div><div class="fut-list">${incs.map(line).join("") || '<div class="empty">Nenhuma receita fixa cadastrada. Marque o salário como "Receita fixa" nos Lançamentos.</div>'}</div>
 <h2 style="margin-top:18px">Contas fixas</h2><div class="section-sub">Aluguel, contas, assinaturas. "Tirar" remove só da simulação.</div><div class="fut-list">${exps.map(line).join("") || '<div class="empty">Nenhuma conta fixa cadastrada.</div>'}</div>
-<h2 style="margin-top:18px">Gastos do dia a dia</h2><div class="section-sub">Média dos gastos não fixos ${base.histMonths ? `dos últimos ${base.histMonths} mês(es)` : "do mês atual"} (mercado, restaurante, compras no cartão). Sem isso a sobra fica irreal.</div><div class="fut-line"><div class="fut-name"><strong>Média mensal</strong><span class="row-meta">calculada: ${money(base.avgVar)}</span></div><input class="fut-val" id="fut-var" inputmode="numeric" value="${maskBRL(String(futState.variable !== null ? futState.variable : base.avgVar))}"><span></span></div>
+<h2 style="margin-top:18px">Compras novas no cartão (hipotético)</h2><div class="section-sub">Quanto você pretende gastar de NOVO no cartão por mês (fora o que já está lançado e as assinaturas). Sua média recente: <strong>${money(base.avgCardNew)}</strong>. Deixar em zero é otimista demais.</div><div class="fut-line"><div class="fut-name"><strong>Cartão novo por mês</strong><span class="row-meta">entra a partir de ${invoiceLabel(shiftMonth(cur, 1))}</span></div><input class="fut-val" id="fut-newcard" inputmode="numeric" value="${maskBRL(String(futState.newCard || 0))}"><button class="small-btn" id="fut-newcard-avg">Usar média</button></div>
+<h2 style="margin-top:18px">Gastos do dia a dia (fora do cartão)</h2><div class="section-sub">Débito, pix e dinheiro que não são contas fixas: mercado, farmácia, uber… Média ${base.histMonths ? `de ${base.histMonths} mês(es)` : "(sem dados ainda)"}. Você pode mudar.</div><div class="fut-line"><div class="fut-name"><strong>Média mensal</strong><span class="row-meta">calculada: ${money(base.avgVar)}</span></div><input class="fut-val" id="fut-var" inputmode="numeric" value="${maskBRL(String(futState.variable !== null ? futState.variable : base.avgVar))}"><span></span></div>
 <h2 style="margin-top:18px">Acrescentar</h2><div class="section-sub">Ex.: aluguel novo, academia, renda extra, uma viagem. Para um empréstimo: some o valor recebido como <strong>Receita única</strong> e a parcela como <strong>Despesa todo mês</strong>, de/até o mês da última parcela.</div><div class="fut-list">${futState.extras.map(extraLine).join("")}</div>
 <div class="fut-add"><input id="fut-x-name" placeholder="Descrição"><select id="fut-x-type"><option value="expense">Despesa</option><option value="income">Receita</option></select><select id="fut-x-once"><option value="">Todo mês</option><option value="1">Uma vez</option></select><label class="fut-lbl">De<select id="fut-x-from">${monthOpts.map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("")}</select></label><label class="fut-lbl">Até<select id="fut-x-until"><option value="">Sem fim</option>${Array.from({ length: 120 }, (_, i) => shiftMonth(cur, i + 1)).map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("")}</select></label><input id="fut-x-val" inputmode="numeric" placeholder="0,00"><button class="btn btn-primary" id="fut-x-add">Adicionar</button></div></section>
 <section class="card"><div class="section-head"><div><h2>Comprar um carro</h2><div class="section-sub">Financiamento + custo de ter o carro. Os valores por mês são estimativas suas.</div></div><label class="check-label"><input type="checkbox" id="fut-car-on" ${c.on ? "checked" : ""}> <span>Incluir</span></label></div>
@@ -189,8 +206,17 @@ function futureHTML() {
 <label>Manutenção por mês (R$)<input data-car="upkeep" inputmode="numeric" value="${esc(c.upkeep)}" placeholder="0,00"></label>
 </div>${c.on && cents(c.price) ? `<div class="notice" style="margin-top:12px">Parcela ${money(carPmt)} × ${c.n} • custo mensal total com o carro: <strong>${money(carPmt + cents(c.insurance) + cents(c.ipva) + cents(c.fuel) + cents(c.upkeep))}</strong>${cents(c.down) ? ` • entrada de ${money(cents(c.down))} sai do saldo no mês da compra` : ""}.</div>` : ""}
 <p class="form-note">Regra de bolso usada por planejadores: o custo total do carro (parcela + seguro + combustível + manutenção) não deveria passar de uns 15% a 20% da renda líquida. É uma referência, não uma lei.</p></section></div>
-<section class="card" style="margin-top:16px"><div class="section-head"><div><h2>Mês a mês (simulado)</h2><div class="section-sub">Sobra = receitas − (fixas + parcelas do cartão + FIES + dia a dia + carro). Saldo = previsto no fim de ${monthName(cur)} + sobras acumuladas.</div></div></div><div class="table-wrap"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Fixas</th><th>Parcelas cartão</th><th>FIES</th><th>Dia a dia</th><th>Carro</th><th>Sobra</th><th>Hoje seria</th><th>Saldo</th></tr></thead><tbody>${sim.rows
-    .map((r, i) => `<tr><td><strong>${invoiceLabel(r.k)}</strong></td><td class="money positive">${money(r.inc)}</td><td class="money">${money(r.fixed)}</td><td class="money">${money(r.inst)}</td><td class="money">${money(r.fies)}</td><td class="money">${money(r.variable)}</td><td class="money">${r.car ? money(r.car) + (r.carDown ? '<div class="row-meta">com entrada</div>' : "") : "—"}</td><td class="money ${r.free < 0 ? "negative" : "positive"}"><strong>${money(r.free)}</strong></td><td class="money muted">${money(now.rows[i].free)}</td><td class="money ${r.bal < 0 ? "negative" : ""}"><strong>${money(r.bal)}</strong></td></tr>`)
+<section class="card" style="margin-top:16px"><div class="section-head"><div><h2>Mês a mês (simulado)</h2><div class="section-sub">Como ler cada linha:</div></div></div><div class="fut-legend">
+<div><strong>Receitas</strong> suas receitas fixas (salário, ajuda de custo) + o que você acrescentou.</div>
+<div><strong>Fixas</strong> contas que repetem todo mês: aluguel, prestação, luz, internet, seguros e assinaturas (também as do cartão). É a lista "Contas fixas" acima.</div>
+<div><strong>Cartão já lançado</strong> o que já está nas faturas que vencem no mês: compras feitas e parcelas que ainda vão cair. Sai direto das suas faturas.</div>
+<div><strong>Cartão novo</strong> o valor hipotético que você digitar para compras novas.</div>
+<div><strong>FIES</strong> parcela do mês + as atrasadas que você programou para aquele mês.</div>
+<div><strong>Dia a dia</strong> gastos não fixos fora do cartão (débito, pix, dinheiro).</div>
+<div><strong>Sobra</strong> receitas − tudo isso. Negativo = o mês não fecha.</div>
+<div><strong>Sem mudanças</strong> a sobra que daria se você não mexesse em nada no simulador, para comparar.</div>
+<div><strong>Saldo acumulado</strong> quanto teria nas contas no fim do mês: o saldo previsto para o fim de ${monthName(cur)} (${money(sim.startBal)}) somado às sobras mês a mês. Se fica negativo, é cheque especial ou dívida.</div></div><div class="table-wrap"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Fixas</th><th>Cartão já lançado</th><th>Cartão novo</th><th>FIES</th><th>Dia a dia</th><th>Carro</th><th>Sobra</th><th>Sem mudanças</th><th>Saldo acumulado</th></tr></thead><tbody>${sim.rows
+    .map((r, i) => `<tr><td><strong>${invoiceLabel(r.k)}</strong></td><td class="money positive">${money(r.inc)}</td><td class="money">${money(r.fixed)}</td><td class="money">${money(r.inst)}</td><td class="money">${r.newCard ? money(r.newCard) : "—"}</td><td class="money">${money(r.fies)}</td><td class="money">${money(r.variable)}</td><td class="money">${r.car ? money(r.car) + (r.carDown ? '<div class="row-meta">com entrada</div>' : "") : "—"}</td><td class="money ${r.free < 0 ? "negative" : "positive"}"><strong>${money(r.free)}</strong></td><td class="money muted">${money(now.rows[i].free)}</td><td class="money ${r.bal < 0 ? "negative" : ""}"><strong>${money(r.bal)}</strong></td></tr>`)
     .join("")}</tbody></table></div></section>`;
 }
 function bindFuture() {
@@ -202,6 +228,10 @@ function bindFuture() {
   });
   document.querySelectorAll("[data-fut-off]").forEach((b) => (b.onclick = () => keep(() => { const id = b.dataset.futOff; if (futState.off[id]) delete futState.off[id]; else futState.off[id] = true; })));
   document.querySelectorAll("[data-fut-del]").forEach((b) => (b.onclick = () => keep(() => (futState.extras = futState.extras.filter((x) => x.id !== b.dataset.futDel)))));
+  const nc = document.querySelector("#fut-newcard");
+  if (nc) { nc.oninput = () => (nc.value = maskBRL(nc.value)); nc.onchange = () => keep(() => (futState.newCard = cents(nc.value))); }
+  const nca = document.querySelector("#fut-newcard-avg");
+  if (nca) nca.onclick = () => keep(() => (futState.newCard = futBase().avgCardNew));
   const v = document.querySelector("#fut-var");
   if (v) { v.oninput = () => (v.value = maskBRL(v.value)); v.onchange = () => keep(() => (futState.variable = cents(v.value))); }
   const xv = document.querySelector("#fut-x-val");
@@ -224,5 +254,5 @@ function bindFuture() {
   const m = document.querySelector("#fut-months");
   if (m) m.onchange = () => keep(() => (futState.months = Number(m.value)));
   const r = document.querySelector("#fut-reset");
-  if (r) r.onclick = () => keep(() => { futState.edits = {}; futState.off = {}; futState.extras = []; futState.variable = null; futState.car.on = false; });
+  if (r) r.onclick = () => keep(() => { futState.edits = {}; futState.off = {}; futState.extras = []; futState.variable = null; futState.newCard = null; futState.car.on = false; });
 }
