@@ -1131,16 +1131,16 @@ ${key === curKey ? `<div class="card kpi"><div class="kpi-label">Saldo das conta
 }
 function chartColor(id) {
   const palette = [
-      "#5B3A9E",
-      "#407B9B",
-      "#3F8F6B",
-      "#B67B3F",
-      "#B14F5B",
-      "#4979A8",
-      "#9A659B",
-      "#59857F",
+      "#14655E",
+      "#9FB056",
+      "#4C5222",
+      "#00924A",
       "#C16D45",
-      "#6679B6",
+      "#888148",
+      "#4979A8",
+      "#46432D",
+      "#B67B3F",
+      "#9A659B",
     ],
     items = categories.filter((c) => c.active && c.type === "expense"),
     index = Math.max(
