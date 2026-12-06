@@ -523,6 +523,7 @@ const pageTitles = {
   cards: "Cartões",
   invoices: "Fatura",
   simulator: "Posso comprar?",
+  future: "Simulador de futuro",
   budget: "Orçamento",
   goals: "Metas financeiras",
   fies: "Quitação FIES",
@@ -599,6 +600,7 @@ function render() {
   else if (currentView === "categories") root.innerHTML = categoriesHTML();
   else if (currentView === "backup") root.innerHTML = backupHTML();
   else if (currentView === "simulator") root.innerHTML = simulatorHTML();
+  else if (currentView === "future") root.innerHTML = futureHTML();
   const alerts = document.querySelector("#budget-alerts");
   if (alerts) alerts.innerHTML = budgetAlertsHTML();
   labelTables(root);
@@ -684,7 +686,10 @@ function simulate(card, amountCents, n) {
   return { per, available, months, problems, verdict: problems.length ? "no" : warn ? "warn" : "ok" };
 }
 function simulatorHTML() {
-  if (!cards.length) return '<div class="card empty">Cadastre um cartão para usar o simulador.</div>';
+  return cardSimHTML() + loanCalcHTML();
+}
+function cardSimHTML() {
+  if (!cards.length) return '<div class="card empty">Cadastre um cartão para simular compras no cartão.</div>';
   if (!cards.some((c) => c.id === simState.cardId)) simState.cardId = cards[0].id;
   return `<div class="toolbar"><div class="section-sub">Antes de comprar, veja o efeito no teto, no limite e no saldo dos próximos meses. Nada é salvo até você clicar em "Registrar compra".</div></div>
 <div class="grid two-col"><section class="card"><h2>Posso comprar?</h2><div class="form-grid" style="margin-top:14px">
@@ -1047,6 +1052,17 @@ function commitmentsHTML(key, commitments, lateFies) {
   const block = (title, sub, list, emptyTxt, cls, all) => `<div class="commit-block"><div class="section-head" style="margin:6px 0 8px"><div><h2 style="font-size:15px">${title}</h2><div class="section-sub">${sub}</div></div><div class="commit-totals"><span class="${cls}">${money(openSum(all))}</span> em aberto${paidSum(all) ? ` • ${money(paidSum(all))} ${cls === "positive" ? "recebidos" : "pagos"}` : ""}</div></div>${all.length ? checkLine(all) : ""}${list.length ? `<div class="table-wrap"><table>${head}<tbody>${list.map((c) => commitmentRow(c, key, checks)).join("")}</tbody></table></div>` : `<div class="empty">${emptyTxt}</div>`}</div>`;
   return `<section class="card commitments-card"><div class="section-head"><div><h2>Compromissos de ${monthName(key)}</h2><div class="section-sub">Inclui contas adiadas de meses anteriores e parcelas do FIES programadas para este mês</div></div><div class="actions commit-controls"><button class="small-btn" data-uncheck-month="${key}" ${checks.size ? "" : "disabled"}>Desmarcar todos</button><label class="period-filter">Mostrar<select id="commit-filter">${[["all", "Todos"], ["open", "Falta pagar / receber"], ["paid", "Pagos / recebidos"], ["late", "Atrasados"]].map(([v, l]) => `<option value="${v}" ${commitFilter === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label class="period-filter">Ordenar<select id="commit-sort">${[["due", "Vencimento"], ["value-desc", "Valor (maior)"], ["value-asc", "Valor (menor)"], ["name", "Nome (A-Z)"], ["status", "Abertos primeiro"]].map(([v, l]) => `<option value="${v}" ${commitSort === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div></div>${block("Despesas", "Contas, faturas e dívidas", exp, commitFilter === "all" ? "Nenhuma despesa com vencimento neste mês." : "Nada neste filtro.", "negative", allExp)}${lateLine}<div style="height:14px"></div>${block("Receitas", "Salário e outros recebimentos", inc, commitFilter === "all" ? "Nenhuma receita prevista neste mês." : "Nada neste filtro.", "positive", allInc)}</section>`;
 }
+let resumoMonthKey = null, resumoFollow = null;
+function resumoHTML(dashKey) {
+  if (!resumoMonthKey || resumoFollow !== dashKey) { resumoMonthKey = dashKey; resumoFollow = dashKey; }
+  const k = resumoMonthKey, l = monthTransactions(k),
+    inc = l.filter((t) => t.type === "income").reduce((s, t) => s + t.amountCents, 0),
+    ex = l.filter((t) => t.type === "expense"),
+    exp = ex.reduce((s, t) => s + t.amountCents, 0),
+    fx = ex.filter(isFixed).reduce((s, t) => s + t.amountCents, 0);
+  return `<section class="card"><div class="section-head"><div><h2>Resumo do mês</h2><div class="section-sub">Receitas e despesas cadastradas</div></div></div><div class="resumo-nav"><button class="small-btn" data-resumo-month="-1" aria-label="Mês anterior">◀</button><strong>${invoiceLabel(k)}</strong><button class="small-btn" data-resumo-month="1" aria-label="Próximo mês">▶</button></div><div class="stat-line navable" data-nav="transactions"><span>Receitas</span><strong class="positive">${money(inc)}</strong></div><div class="stat-line navable" data-nav="spending"><span>Despesas</span><strong class="negative">${money(exp)}</strong></div><div class="stat-line"><span style="padding-left:14px">Fixas</span><strong>${money(fx)}</strong></div><div class="stat-line"><span style="padding-left:14px">Variáveis</span><strong>${money(exp - fx)}</strong></div><div class="stat-line"><span>Resultado</span><strong class="${inc - exp >= 0 ? "positive" : "negative"}">${money(inc - exp)}</strong></div></section>`;
+}
+let awaitingType = "all";
 function dashboardHTML() {
   const curKey = monthKey(today());
   if (!dashboardMonthKey) dashboardMonthKey = curKey;
@@ -1111,7 +1127,7 @@ function dashboardHTML() {
       .sort()
       .reverse(),
     filteredAwaiting = filterAwaitingTransactions(
-      awaiting,
+      awaiting.filter((t) => awaitingType === "all" || t.type === awaitingType),
       filterMonth,
       filterYear,
       selectedDashboardCard,
@@ -1220,7 +1236,7 @@ ${key === curKey ? `<div class="card kpi navable" data-nav="accounts" title="Abr
 </div>
 ${commitmentsHTML(key, commitments, fiesLateUnscheduled)}
 <div class="grid three-col" style="margin-top:16px"><section class="card"><div class="section-head"><div><h2>Metas financeiras</h2><div class="section-sub">Acompanhamento dos objetivos</div></div><button class="small-btn" data-open="goal-dialog">＋ Nova meta</button></div><div class="list-stack">${goalsHTMLText}</div><div style="margin-top:12px"><button class="btn btn-quiet" data-goto="goals">Ver todas as metas</button></div></section>
-<section class="card"><div class="section-head"><div><h2>Resumo do mês</h2><div class="section-sub">Receitas e despesas cadastradas</div></div></div><div class="stat-line navable" data-nav="transactions"><span>Receitas</span><strong class="positive">${money(income)}</strong></div><div class="stat-line navable" data-nav="spending"><span>Despesas</span><strong class="negative">${money(expense)}</strong></div><div class="stat-line"><span style="padding-left:14px">Fixas</span><strong>${money(list.filter((t) => t.type === "expense" && isFixed(t)).reduce((s, t) => s + t.amountCents, 0))}</strong></div><div class="stat-line"><span style="padding-left:14px">Variáveis</span><strong>${money(list.filter((t) => t.type === "expense" && !isFixed(t)).reduce((s, t) => s + t.amountCents, 0))}</strong></div><div class="stat-line"><span>Resultado</span><strong class="${income - expense >= 0 ? "positive" : "negative"}">${money(income - expense)}</strong></div></section><section class="card"><div class="section-head"><div><h2>Cartões cadastrados</h2><div class="section-sub">Limites configurados e disponibilidade estimada</div></div><button class="small-btn" data-goto="cards">Gerenciar</button></div><div class="card-summary navable" data-nav="cards" title="Abrir cartões"><div><span>Limite total</span><strong>${money(cardTotals.limit)}</strong></div><div><span>Limite utilizado</span><strong>${money(cardTotals.used)}</strong></div><div><span>Limite disponível</span><strong>${money(cardTotals.available)}</strong></div></div>${
+${resumoHTML(key)}<section class="card"><div class="section-head"><div><h2>Cartões cadastrados</h2><div class="section-sub">Limites configurados e disponibilidade estimada</div></div><button class="small-btn" data-goto="cards">Gerenciar</button></div><div class="card-summary navable" data-nav="cards" title="Abrir cartões"><div><span>Limite total</span><strong>${money(cardTotals.limit)}</strong></div><div><span>Limite utilizado</span><strong>${money(cardTotals.used)}</strong></div><div><span>Limite disponível</span><strong>${money(cardTotals.available)}</strong></div></div>${
     cards.length
       ? `<div class="list-stack">${cards
           .map((c) => {
@@ -1241,7 +1257,7 @@ ${commitmentsHTML(key, commitments, fiesLateUnscheduled)}
     )
     .join(
       "",
-    )}</select></label><label>Ano<select id="awaiting-year">${yearOptions.map((y) => `<option value="${y}" ${y === filterYear ? "selected" : ""}>${y}</option>`).join("")}</select></label><label>Conta<select id="awaiting-account"><option value="all">Todas</option>${accounts.map((a) => `<option value="${a.id}" ${a.id === selectedDashboardAccount ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label></div>${filteredAwaiting.length ? `<div class="list-stack">${filteredAwaiting.map((t) => `<div class="row-item"><div><div class="row-title">${esc(t.description)}</div><div class="row-meta">${typeLabel(t.type)} • ${fmtDate(t.dueDate || t.entryDate)} • ${t.cardId ? "Cartão: " + esc(cards.find((c) => c.id === t.cardId)?.name || "") : t.accountId ? "Conta: " + esc(accounts.find((a) => a.id === t.accountId)?.name || "") : ""}</div></div><div class="actions"><strong class="money">${money(t.amountCents)}</strong><button class="small-btn" data-pay-tx="${t.id}">${t.type === "income" ? "Confirmar recebimento" : "Confirmar pagamento"}</button></div></div>`).join("")}</div>` : `<div class="empty">Nenhum lançamento pendente corresponde a estes filtros.</div>`}</section>`;
+    )}</select></label><label>Ano<select id="awaiting-year">${yearOptions.map((y) => `<option value="${y}" ${y === filterYear ? "selected" : ""}>${y}</option>`).join("")}</select></label><label>Tipo<select id="awaiting-type"><option value="all">Todos</option><option value="expense" ${awaitingType === "expense" ? "selected" : ""}>Despesas</option><option value="income" ${awaitingType === "income" ? "selected" : ""}>Receitas</option></select></label><label>Conta<select id="awaiting-account"><option value="all">Todas</option>${accounts.map((a) => `<option value="${a.id}" ${a.id === selectedDashboardAccount ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label></div>${filteredAwaiting.length ? `<div class="list-stack">${filteredAwaiting.map((t) => `<div class="row-item"><div><div class="row-title">${esc(t.description)}</div><div class="row-meta">${typeLabel(t.type)} • ${fmtDate(t.dueDate || t.entryDate)} • ${t.cardId ? "Cartão: " + esc(cards.find((c) => c.id === t.cardId)?.name || "") : t.accountId ? "Conta: " + esc(accounts.find((a) => a.id === t.accountId)?.name || "") : ""}</div></div><div class="actions"><strong class="money">${money(t.amountCents)}</strong><button class="small-btn" data-pay-tx="${t.id}">${t.type === "income" ? "Confirmar recebimento" : "Confirmar pagamento"}</button></div></div>`).join("")}</div>` : `<div class="empty">Nenhum lançamento pendente corresponde a estes filtros.</div>`}</section>`;
 }
 function chartColor(id) {
   const palette = [
@@ -2103,17 +2119,20 @@ function bindView() {
   const awaitingMonth = document.querySelector("#awaiting-month"),
     awaitingYear = document.querySelector("#awaiting-year"),
     awaitingCard = document.querySelector("#awaiting-card"),
-    awaitingAccount = document.querySelector("#awaiting-account");
+    awaitingAccount = document.querySelector("#awaiting-account"),
+    awaitingTypeSel = document.querySelector("#awaiting-type");
   const refreshAwaiting = () => {
     if (awaitingMonth) selectedDashboardMonth = awaitingMonth.value;
     if (awaitingYear) selectedDashboardYear = awaitingYear.value;
     if (awaitingCard) selectedDashboardCard = awaitingCard.value;
     if (awaitingAccount) selectedDashboardAccount = awaitingAccount.value;
+    if (awaitingTypeSel) awaitingType = awaitingTypeSel.value;
     const scrollY = window.scrollY;
     render();
     window.scrollTo(0, scrollY);
   };
-  [awaitingMonth, awaitingYear, awaitingCard, awaitingAccount]
+  document.querySelectorAll("[data-resumo-month]").forEach((b) => (b.onclick = () => { const y = window.scrollY; resumoMonthKey = shiftMonth(resumoMonthKey, Number(b.dataset.resumoMonth)); render(); window.scrollTo(0, y); }));
+  [awaitingMonth, awaitingYear, awaitingCard, awaitingAccount, awaitingTypeSel]
     .filter(Boolean)
     .forEach((el) => (el.onchange = refreshAwaiting));
   document.querySelectorAll("[data-spending-cat]").forEach((b) => {
@@ -2799,7 +2818,9 @@ function bindView() {
   );
   bindInlineEdit();
   bindForecastChart();
-  if (currentView === "simulator") {
+  bindFuture();
+  if (currentView === "simulator") bindLoan();
+  if (currentView === "simulator" && document.querySelector("#sim-amount")) {
     const a = document.querySelector("#sim-amount"), n = document.querySelector("#sim-n");
     a.oninput = () => { a.value = maskBRL(a.value); simState.amount = a.value; renderSimResult(); };
     n.oninput = () => { simState.installments = n.value; renderSimResult(); };

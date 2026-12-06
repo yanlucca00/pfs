@@ -234,3 +234,20 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
 .tx-filters select{text-transform:none}
 .row-checked{background:#f1f8ee}
 :root[data-theme="dark"] .row-checked{background:#1f2e22}
+.resumo-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-4px 0 8px;padding:6px 8px;background:var(--surface-2);border-radius:8px}
+.resumo-nav strong{font-size:13px}
+/* V2.4 simuladores */
+.loan-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.loan-kpis{margin:0 0 6px}
+.fut-list{display:grid;gap:2px;margin-top:8px}
+.fut-line{display:grid;grid-template-columns:minmax(0,1fr) 130px auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.fut-line.off .fut-name{opacity:.45;text-decoration:line-through}
+.fut-line.extra{grid-template-columns:minmax(0,1fr) auto auto}
+.fut-name{display:grid;gap:2px;min-width:0}.fut-name strong{font-size:13px;overflow:hidden;text-overflow:ellipsis}
+.fut-val{width:100%;text-align:right}
+.fut-add{display:grid;grid-template-columns:1.4fr 1fr 1fr 1.2fr 1fr auto;gap:8px;margin-top:10px}
+.fut-add input,.fut-add select{min-width:0;width:100%}
+.fut-dim{opacity:.55}
+.fut-cols{align-items:start}
+@media(max-width:900px){.loan-grid{grid-template-columns:1fr 1fr}.fut-add{grid-template-columns:1fr 1fr}}
+@media(max-width:700px){.loan-grid{grid-template-columns:1fr}.fut-line{grid-template-columns:minmax(0,1fr) 110px auto}.fut-add{grid-template-columns:1fr}}

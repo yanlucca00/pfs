@@ -24,6 +24,7 @@
       <button class="nav-item" data-view="cards"><span>▤</span> Cartões</button>
       <button class="nav-item" data-view="invoices"><span>▧</span> Fatura</button>
       <button class="nav-item" data-view="simulator"><span>？</span> Posso comprar?</button>
+      <button class="nav-item" data-view="future"><span>↗</span> Simulador de futuro</button>
       <div class="nav-label">PLANEJAMENTO</div>
       <button class="nav-item" data-view="budget"><span>▥</span> Orçamento</button>
       <button class="nav-item" data-view="goals"><span>◎</span> Metas</button>
@@ -41,7 +42,7 @@
       </header>
       <div id="budget-alerts" class="view"></div>
       <section id="view" class="view"></section>
-      <footer class="footer">PFS V2.3.5 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
+      <footer class="footer">PFS V2.4 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
     </main>
   </div>
   <dialog id="transaction-dialog" class="modal">
@@ -134,6 +135,7 @@
   <div id="cloud-gate" class="cloud-gate"><div class="gate-card"><img class="gate-logo gate-img" src="./icons/icon-192.png" alt="PFS"><div id="gate-body"><h1>Carregando…</h1></div></div></div>
   <script>window.PFS_CONFIG = { supabaseUrl: "https://elqbsevduljuvpgpmtlw.supabase.co", supabaseKey: "sb_publishable_YRAmeepneXuYrD9K14FVwA_hhhIb-TN" };</script>
   <script src="./vendor/supabase-2.119.2.js"></script>
+  <script src="./js/future.js"></script>
   <script src="./js/app.js"></script>
   <script src="./js/cloud.js"></script>
 </body>
