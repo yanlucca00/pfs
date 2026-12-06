@@ -8,6 +8,7 @@ function pricePMT(principalCents, rateMonthlyPct, n) {
   if (!i) return Math.round(principalCents / n);
   return Math.round((principalCents * i) / (1 - Math.pow(1 + i, -n)));
 }
+const monthsBetween = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7)) + 1;
 const pctTxt = (v, d = 2) => (Number(v) || 0).toFixed(d).replace(".", ",");
 const parsePct = (v) => Number(String(v ?? "").replace(",", ".")) || 0;
 const yearRate = (m) => (Math.pow(1 + m / 100, 12) - 1) * 100;
@@ -133,6 +134,7 @@ function futProject(simulated) {
     if (simulated) for (const x of futState.extras) {
       if (x.from && k < x.from) continue;
       if (x.once && k !== (x.from || start)) continue;
+      if (x.until && k > x.until) continue;
       if (x.type === "income") inc += x.amountCents; else fixed += x.amountCents;
     }
     const inst = futInstallments(k), fiesV = futFies(k),
@@ -160,7 +162,7 @@ function futureHTML() {
     },
     incs = base.items.filter((i) => i.type === "income"),
     exps = base.items.filter((i) => i.type === "expense").sort((a, b) => b.amountCents - a.amountCents),
-    extraLine = (x) => `<div class="fut-line extra"><div class="fut-name"><strong>${esc(x.name)}</strong><span class="row-meta">${x.type === "income" ? "Receita" : "Despesa"} ${x.once ? "única" : "mensal"}${x.from ? " • a partir de " + invoiceLabel(x.from) : ""}</span></div><span class="money">${money(x.amountCents)}</span><button class="small-btn btn-danger" data-fut-del="${x.id}">Remover</button></div>`,
+    extraLine = (x) => `<div class="fut-line extra"><div class="fut-name"><strong>${esc(x.name)}</strong><span class="row-meta">${x.type === "income" ? "Receita" : "Despesa"} ${x.once ? "única" : "mensal"}${x.from ? " • a partir de " + invoiceLabel(x.from) : ""}${!x.once && x.until ? " até " + invoiceLabel(x.until) + ` (${monthsBetween(x.from, x.until)}x)` : !x.once ? " • sem fim" : ""}</span></div><span class="money">${money(x.amountCents)}</span><button class="small-btn btn-danger" data-fut-del="${x.id}">Remover</button></div>`,
     changed = Object.keys(futState.edits).length + Object.keys(futState.off).length + futState.extras.length + (c.on ? 1 : 0) + (futState.variable !== null ? 1 : 0);
   return `<div class="toolbar"><div class="section-sub">Mude valores, tire ou acrescente contas e veja o que sobra nos próximos ${futState.months} meses. <strong>Nada aqui altera seus lançamentos.</strong> Parte das suas receitas e contas fixas, das parcelas que você já tem no cartão e do FIES programado.</div><div class="actions"><label class="period-filter">Horizonte<select id="fut-months">${[6, 12, 24, 36].map((m) => `<option value="${m}" ${futState.months === m ? "selected" : ""}>${m} meses</option>`).join("")}</select></label><button class="btn btn-quiet" id="fut-reset" ${changed ? "" : "disabled"}>Desfazer simulação</button></div></div>
 <div class="grid kpis">
@@ -172,8 +174,8 @@ function futureHTML() {
 <section class="card"><h2>Receitas fixas</h2><div class="section-sub">Mude o valor para simular (ex.: ajuda de custo maior).</div><div class="fut-list">${incs.map(line).join("") || '<div class="empty">Nenhuma receita fixa cadastrada. Marque o salário como "Receita fixa" nos Lançamentos.</div>'}</div>
 <h2 style="margin-top:18px">Contas fixas</h2><div class="section-sub">Aluguel, contas, assinaturas. "Tirar" remove só da simulação.</div><div class="fut-list">${exps.map(line).join("") || '<div class="empty">Nenhuma conta fixa cadastrada.</div>'}</div>
 <h2 style="margin-top:18px">Gastos do dia a dia</h2><div class="section-sub">Média dos gastos não fixos ${base.histMonths ? `dos últimos ${base.histMonths} mês(es)` : "do mês atual"} (mercado, restaurante, compras no cartão). Sem isso a sobra fica irreal.</div><div class="fut-line"><div class="fut-name"><strong>Média mensal</strong><span class="row-meta">calculada: ${money(base.avgVar)}</span></div><input class="fut-val" id="fut-var" inputmode="numeric" value="${maskBRL(String(futState.variable !== null ? futState.variable : base.avgVar))}"><span></span></div>
-<h2 style="margin-top:18px">Acrescentar</h2><div class="section-sub">Ex.: aluguel novo, academia, renda extra, uma viagem.</div><div class="fut-list">${futState.extras.map(extraLine).join("")}</div>
-<div class="fut-add"><input id="fut-x-name" placeholder="Descrição"><select id="fut-x-type"><option value="expense">Despesa</option><option value="income">Receita</option></select><select id="fut-x-once"><option value="">Todo mês</option><option value="1">Uma vez</option></select><select id="fut-x-from">${monthOpts.map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("")}</select><input id="fut-x-val" inputmode="numeric" placeholder="0,00"><button class="btn btn-primary" id="fut-x-add">Adicionar</button></div></section>
+<h2 style="margin-top:18px">Acrescentar</h2><div class="section-sub">Ex.: aluguel novo, academia, renda extra, uma viagem. Para um empréstimo: some o valor recebido como <strong>Receita única</strong> e a parcela como <strong>Despesa todo mês</strong>, de/até o mês da última parcela.</div><div class="fut-list">${futState.extras.map(extraLine).join("")}</div>
+<div class="fut-add"><input id="fut-x-name" placeholder="Descrição"><select id="fut-x-type"><option value="expense">Despesa</option><option value="income">Receita</option></select><select id="fut-x-once"><option value="">Todo mês</option><option value="1">Uma vez</option></select><label class="fut-lbl">De<select id="fut-x-from">${monthOpts.map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("")}</select></label><label class="fut-lbl">Até<select id="fut-x-until"><option value="">Sem fim</option>${Array.from({ length: 120 }, (_, i) => shiftMonth(cur, i + 1)).map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("")}</select></label><input id="fut-x-val" inputmode="numeric" placeholder="0,00"><button class="btn btn-primary" id="fut-x-add">Adicionar</button></div></section>
 <section class="card"><div class="section-head"><div><h2>Comprar um carro</h2><div class="section-sub">Financiamento + custo de ter o carro. Os valores por mês são estimativas suas.</div></div><label class="check-label"><input type="checkbox" id="fut-car-on" ${c.on ? "checked" : ""}> <span>Incluir</span></label></div>
 <div class="form-grid${c.on ? "" : " fut-dim"}">
 <label>Preço (R$)<input data-car="price" inputmode="numeric" value="${esc(c.price)}" placeholder="0,00"></label>
@@ -208,7 +210,9 @@ function bindFuture() {
   if (add) add.onclick = () => {
     const name = document.querySelector("#fut-x-name").value.trim(), val = cents(xv.value);
     if (!name || val <= 0) { alert("Preencha a descrição e o valor."); return; }
-    keep(() => futState.extras.push({ id: uuid(), name, type: document.querySelector("#fut-x-type").value, once: !!document.querySelector("#fut-x-once").value, from: document.querySelector("#fut-x-from").value, amountCents: val }));
+    const from = document.querySelector("#fut-x-from").value, until = document.querySelector("#fut-x-until").value || null, once = !!document.querySelector("#fut-x-once").value;
+    if (until && until < from) { alert('O mês "Até" precisa ser igual ou depois do "De".'); return; }
+    keep(() => futState.extras.push({ id: uuid(), name, type: document.querySelector("#fut-x-type").value, once, from, until: once ? null : until, amountCents: val }));
   };
   const on = document.querySelector("#fut-car-on");
   if (on) on.onchange = () => keep(() => (futState.car.on = on.checked));

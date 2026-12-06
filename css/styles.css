@@ -245,9 +245,10 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
 .fut-line.extra{grid-template-columns:minmax(0,1fr) auto auto}
 .fut-name{display:grid;gap:2px;min-width:0}.fut-name strong{font-size:13px;overflow:hidden;text-overflow:ellipsis}
 .fut-val{width:100%;text-align:right}
-.fut-add{display:grid;grid-template-columns:1.4fr 1fr 1fr 1.2fr 1fr auto;gap:8px;margin-top:10px}
+.fut-add{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px;align-items:end}.fut-add #fut-x-name{grid-column:1/-1}
+.fut-lbl{display:grid;gap:3px;font-size:10px;font-weight:700;color:var(--slate)}.fut-lbl select{width:100%;min-width:0}
 .fut-add input,.fut-add select{min-width:0;width:100%}
 .fut-dim{opacity:.55}
 .fut-cols{align-items:start}
-@media(max-width:900px){.loan-grid{grid-template-columns:1fr 1fr}.fut-add{grid-template-columns:1fr 1fr}}
-@media(max-width:700px){.loan-grid{grid-template-columns:1fr}.fut-line{grid-template-columns:minmax(0,1fr) 110px auto}.fut-add{grid-template-columns:1fr}}
+@media(max-width:900px){.loan-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:700px){.loan-grid{grid-template-columns:1fr}.fut-line{grid-template-columns:minmax(0,1fr) 110px auto}.fut-add{grid-template-columns:1fr 1fr}}
