@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#46432D">
+  <meta name="theme-color" content="#2B3440">
   <title>PFS — Personal Finance System</title>
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="icon" href="./icons/icon-96.png">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="stylesheet" href="./css/styles.css">
@@ -14,7 +14,7 @@
 <body>
   <div class="app-shell">
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark">P</div><div><strong>PFS</strong><small>PERSONAL FINANCE SYSTEM</small></div></div>
+      <div class="brand"><img class="brand-mark brand-img" src="./icons/icon-96.png" alt=""><div><strong>PFS</strong><small>PERSONAL FINANCE SYSTEM</small></div></div>
       <div class="nav-label">VISÃO GERAL</div>
       <button class="nav-item active" data-view="dashboard"><span>▦</span> Dashboard</button>
       <div class="nav-label">MOVIMENTAÇÕES</div>
@@ -37,7 +37,7 @@
     <main class="main">
       <header class="topbar">
         <div><div class="eyebrow">CONTROLE FINANCEIRO PESSOAL</div><h1 id="page-title">Dashboard</h1></div>
-        <div class="top-actions"><button class="btn btn-quiet" id="theme-toggle" type="button">☾ Escuro</button><span class="sync-tag" id="sync-tag">…</span><button class="btn btn-quiet" id="lock-btn-top" type="button" title="Bloquear (pede a senha do cofre de novo)">Bloquear</button><button class="btn btn-primary" id="quick-add">＋ Novo lançamento</button></div>
+        <div class="top-actions"><button class="btn btn-quiet" id="theme-toggle" type="button">☾ Escuro</button><button class="btn btn-quiet" id="accent-btn" type="button" title="Escolher a cor de destaque"><span class="accent-dot"></span> Cor</button><span class="sync-tag" id="sync-tag">…</span><button class="btn btn-quiet" id="lock-btn-top" type="button" title="Bloquear (pede a senha do cofre de novo)">Bloquear</button><button class="btn btn-primary" id="quick-add">＋ Novo lançamento</button></div>
       </header>
       <div id="budget-alerts" class="view"></div>
       <section id="view" class="view"></section>
@@ -113,7 +113,8 @@
       <div class="modal-actions"><button type="button" class="btn btn-quiet" id="quick-full">Formulário completo</button><button class="btn btn-primary" type="submit">Lançar</button></div>
     </form>
   </dialog>
-  <div id="cloud-gate" class="cloud-gate"><div class="gate-card"><div class="gate-logo">P</div><div id="gate-body"><h1>Carregando…</h1></div></div></div>
+<dialog id="accent-dialog" class="modal"><div class="modal-head"><div><div class="eyebrow">APARÊNCIA</div><h2>Cor de destaque</h2></div><button type="button" class="icon-btn" data-close="accent-dialog">✕</button></div><p class="section-sub" style="margin:-8px 0 14px">A cor escolhida aparece só nos botões principais, no item ativo do menu, no botão + e na linha do gráfico. O resto do app continua neutro. Vale para todos os seus aparelhos.</p><div id="accent-grid"></div><div class="accent-custom"><label>Outra cor <input type="color" id="accent-custom" value="#14655E"></label><span id="accent-hex" class="muted"></span></div><div class="modal-actions"><button type="button" class="btn btn-quiet" id="accent-reset">Voltar ao padrão</button><button type="button" class="btn btn-primary" data-close="accent-dialog">Pronto</button></div></dialog>
+  <div id="cloud-gate" class="cloud-gate"><div class="gate-card"><img class="gate-logo gate-img" src="./icons/icon-192.png" alt="PFS"><div id="gate-body"><h1>Carregando…</h1></div></div></div>
   <script>window.PFS_CONFIG = { supabaseUrl: "https://elqbsevduljuvpgpmtlw.supabase.co", supabaseKey: "sb_publishable_YRAmeepneXuYrD9K14FVwA_hhhIb-TN" };</script>
   <script src="./vendor/supabase-2.119.2.js"></script>
   <script src="./js/app.js"></script>

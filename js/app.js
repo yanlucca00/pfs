@@ -1131,16 +1131,16 @@ ${key === curKey ? `<div class="card kpi"><div class="kpi-label">Saldo das conta
 }
 function chartColor(id) {
   const palette = [
-      "#14655E",
-      "#9FB056",
-      "#4C5222",
-      "#00924A",
-      "#C16D45",
-      "#888148",
-      "#4979A8",
-      "#46432D",
+      "#5B3A9E",
+      "#407B9B",
+      "#3F8F6B",
       "#B67B3F",
+      "#B14F5B",
+      "#4979A8",
       "#9A659B",
+      "#59857F",
+      "#C16D45",
+      "#6679B6",
     ],
     items = categories.filter((c) => c.active && c.type === "expense"),
     index = Math.max(
@@ -3013,7 +3013,73 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const b = document.querySelector("#theme-toggle");
   if (b) b.textContent = theme === "dark" ? "☀ Claro" : "☾ Escuro";
+  applyAccent(currentAccent);
 }
+// ===== V2.1: cor de destaque (uma cor só, escolhida pelo usuário) =====
+const ACCENT_GROUPS = [
+  ["Verdes", ["#9FB056", "#00924A", "#14655E", "#4C5222", "#7C763A", "#888148", "#2F7D4A", "#5A8A73", "#1E4032"]],
+  ["Azuis e petróleo", ["#23727A", "#46677F", "#6A8CA6", "#5A86BD", "#3F6FA8", "#1F3F7A", "#1428C8", "#14284B"]],
+  ["Terrosos", ["#C2875F", "#B67B3F", "#C9A24B", "#7B4A2A", "#655F41", "#46432D", "#8C6B4F"]],
+  ["Outros", ["#8A72A8", "#9A659B", "#C16D45", "#B5475A", "#566575", "#2B3440"]],
+];
+let currentAccent = null;
+function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function luminance(h) {
+  return hexToRgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); })
+    .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+}
+function mixWhite(h, t) { return "#" + hexToRgb(h).map((v) => Math.round(v + (255 - v) * t).toString(16).padStart(2, "0")).join(""); }
+function applyAccent(hex) {
+  currentAccent = /^#[0-9a-f]{6}$/i.test(hex || "") ? hex.toUpperCase() : null;
+  const root = document.documentElement;
+  try { if (currentAccent) localStorage.setItem("pfs_accent", currentAccent); else localStorage.removeItem("pfs_accent"); } catch (e) {}
+  if (!currentAccent) {
+    root.classList.remove("has-accent");
+    ["--accent", "--on-accent", "--accent-line"].forEach((v) => root.style.removeProperty(v));
+  } else {
+    const L = luminance(currentAccent);
+    root.classList.add("has-accent");
+    root.style.setProperty("--accent", currentAccent);
+    root.style.setProperty("--on-accent", L > 0.36 ? "#1b2128" : "#ffffff");
+    const dark = root.dataset.theme === "dark";
+    root.style.setProperty("--accent-line", dark && L < 0.2 ? mixWhite(currentAccent, 0.45) : currentAccent);
+  }
+  renderAccentGrid();
+  if (typeof render === "function" && document.querySelector(".forecast-svg")) render();
+}
+function loadAccentSetting() {
+  const s = MEM.settings && MEM.settings.get("ui_accent");
+  const hex = s ? s.color : null;
+  if ((hex || null) !== currentAccent) applyAccent(hex);
+}
+async function saveAccent(hex) {
+  applyAccent(hex);
+  if (currentAccent) await put("settings", { id: "ui_accent", color: currentAccent });
+  else if (MEM.settings && MEM.settings.has("ui_accent")) await del("settings", "ui_accent");
+}
+function renderAccentGrid() {
+  const grid = document.querySelector("#accent-grid");
+  if (!grid) return;
+  grid.innerHTML = ACCENT_GROUPS.map(([name, list]) => `<div><div class="accent-group-name">${name}</div><div class="accent-row">${list
+    .map((h) => `<button type="button" class="accent-swatch${h === currentAccent ? " selected" : ""}" data-accent="${h}" title="${h}" aria-label="Cor ${h}" style="background:${h};--on-sw:${luminance(h) > 0.36 ? "#1b2128" : "#fff"}"></button>`)
+    .join("")}</div></div>`).join("");
+  const hexEl = document.querySelector("#accent-hex");
+  if (hexEl) hexEl.textContent = currentAccent ? "Atual: " + currentAccent : "Atual: padrão do app";
+  const c = document.querySelector("#accent-custom");
+  if (c && currentAccent) c.value = currentAccent.toLowerCase();
+}
+(() => {
+  let cached = null;
+  try { cached = localStorage.getItem("pfs_accent"); } catch (e) {}
+  if (cached) applyAccent(cached);
+  document.querySelector("#accent-btn").onclick = () => { renderAccentGrid(); document.querySelector("#accent-dialog").showModal(); };
+  document.querySelector("#accent-grid").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-accent]");
+    if (b) saveAccent(b.dataset.accent);
+  });
+  document.querySelector("#accent-custom").addEventListener("change", (e) => saveAccent(e.target.value));
+  document.querySelector("#accent-reset").onclick = () => saveAccent(null);
+})();
 (() => {
   let saved = null;
   try { saved = localStorage.getItem("pfs_theme"); } catch (e) {}
@@ -3044,6 +3110,7 @@ async function bootApp() {
     db = await openDB();
     await seed();
     await refresh();
+    loadAccentSetting();
     fillSelects();
     toggleTxFields();
     bindMoneyMasks();
@@ -3056,6 +3123,7 @@ async function bootApp() {
 // Recarrega a tela depois que chegam dados de outro aparelho.
 async function reloadFromCloud() {
   await refresh();
+  loadAccentSetting();
   fillSelects();
   render();
 }
