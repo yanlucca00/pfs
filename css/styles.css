@@ -232,3 +232,5 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
   .forecast-card .legend-inline{display:none}
 }
 .tx-filters select{text-transform:none}
+.row-checked{background:#f1f8ee}
+:root[data-theme="dark"] .row-checked{background:#1f2e22}
