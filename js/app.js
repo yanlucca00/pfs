@@ -414,6 +414,16 @@ async function seed() {
     }
     await put("settings", { id: "migration_subscriptions_v1", doneAt: new Date().toISOString() });
   }
+  // V2.3.4: receitas guardavam o dia em que foram digitadas; passa a valer a data de recebimento.
+  if (!settings.some((s) => s.id === "migration_income_dates_v1")) {
+    for (const t of await all("transactions")) {
+      if (t.type === "income" && t.dueDate && t.entryDate !== t.dueDate) {
+        t.entryDate = t.dueDate;
+        await put("transactions", t);
+      }
+    }
+    await put("settings", { id: "migration_income_dates_v1", doneAt: new Date().toISOString() });
+  }
   cards = await all("cards");
   const legacyNames = [
     "Nubank",
@@ -463,7 +473,7 @@ async function ensureRecurrences() {
         customized: false,
         checked: false,
         postedToInvoice: false,
-        entryDate: base.type === "expense" ? date : base.entryDate,
+        entryDate: date,
         dueDate: date,
         competence: date.slice(0, 7),
         status: "pending",
@@ -1328,7 +1338,7 @@ function spendingHTML() {
 let transactionsSort = "value-asc";
 let txCategoryFilter = "all";
 function txRowHTML(t) {
-  return `<tr><td>${fmtDate(t.paymentMethod === "card" ? t.entryDate : t.dueDate || t.entryDate)}</td><td><strong>${esc(t.description)}</strong>${isFixed(t) ? `<span class="badge fixed">Fixa${t.recurrenceId ? " • " + fmtDate(t.dueDate).slice(3) : ""}</span>` : ""}</td><td>${typeLabel(t.type)}</td><td${canInlineEdit(t) ? ` class="inline-edit" data-inline-cat="${t.id}" title="Clique para trocar a categoria"` : ""}>${esc(categoryName(t.categoryId))}</td><td>${t.paymentMethod === "card" ? "Cartão" : isCardPayment(t) ? "Conta → " + esc(cards.find((c) => c.id === t.cardId)?.name || "cartão") : "Conta"}</td><td class="money${canInlineEdit(t) ? " inline-edit" : ""}"${canInlineEdit(t) ? ` data-inline-amount="${t.id}" title="Clique para corrigir o valor"` : ""}>${money(t.amountCents)}</td><td>${t.paymentMethod === "card" && t.installments > 1 && !t.generatedFromCard ? (transactions.filter((x) => x.parentId === t.id).length && transactions.filter((x) => x.parentId === t.id).every((x) => x.status === "paid") ? '<span class="badge green">Parcelas pagas</span>' : '<span class="badge gray">Parcelado</span>') : isCardPayment(t) ? `<span class="badge green">Fatura ${esc(invoiceLabel(t.invoiceKey))}</span>` : isForecast(t) ? `<span class="badge gray">Previsão</span> <button class="small-btn" data-post-tx="${t.id}">Lançar na fatura</button>` : t.paymentMethod === "card" ? (t.status === "paid" ? '<span class="badge green">Fatura paga</span>' : cardItemBadge(t)) : statusBadge(t.status, t)}</td><td><div class="actions">${!isCardPayment(t) && t.paymentMethod !== "card" && t.status !== "paid" ? `<button class="small-btn" data-pay-tx="${t.id}">${t.type === "income" ? "Recebi" : "Paguei"}</button>${t.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${t.id}" data-from-month="${t.postponedTo || monthKey(t.dueDate)}" title="Joga para o mês seguinte, marcada como atrasada">Adiar</button>` : ""}` : ""}${isCardPayment(t) ? "" : `<button class="small-btn" data-edit-tx="${t.parentId || t.id}"${t.parentId ? ' title="Edita a compra parcelada inteira"' : ""}>Editar</button>`}<button class="small-btn btn-danger" data-delete-tx="${t.parentId || t.id}"${t.parentId ? ' title="Remove a compra parcelada inteira"' : ""}>Remover</button></div></td></tr>`;
+  return `<tr><td>${fmtDate(t.paymentMethod === "card" ? t.entryDate : t.dueDate || t.entryDate)}</td><td><strong>${esc(t.description)}</strong>${isFixed(t) ? `<span class="badge fixed">Fixa${t.recurrenceId ? " • " + fmtDate(t.dueDate).slice(3) : ""}</span>` : ""}</td><td>${typeLabel(t.type)}</td><td${canInlineEdit(t) ? ` class="inline-edit" data-inline-cat="${t.id}" title="Clique para trocar a categoria"` : ""}>${esc(categoryName(t.categoryId))}</td><td>${t.paymentMethod === "card" ? "Cartão" : isCardPayment(t) ? "Conta → " + esc(cards.find((c) => c.id === t.cardId)?.name || "cartão") : "Conta"}</td><td class="money${canInlineEdit(t) ? " inline-edit" : ""}"${canInlineEdit(t) ? ` data-inline-amount="${t.id}" title="Clique para corrigir o valor"` : ""}>${money(t.amountCents)}</td><td>${t.paymentMethod === "card" && t.installments > 1 && !t.generatedFromCard ? (transactions.filter((x) => x.parentId === t.id).length && transactions.filter((x) => x.parentId === t.id).every((x) => x.status === "paid") ? '<span class="badge green">Parcelas pagas</span>' : '<span class="badge gray">Parcelado</span>') : isCardPayment(t) ? `<span class="badge green">Fatura ${esc(invoiceLabel(t.invoiceKey))}</span>` : isForecast(t) ? `<span class="badge gray">Previsão</span> <button class="small-btn" data-post-tx="${t.id}">Lançar na fatura</button>` : t.paymentMethod === "card" ? (t.status === "paid" ? '<span class="badge green">Fatura paga</span>' : cardItemBadge(t)) : statusBadge(t.status, t)}</td><td><div class="actions">${!isCardPayment(t) && t.paymentMethod !== "card" && t.status !== "paid" ? `<button class="small-btn" data-pay-tx="${t.id}">${t.type === "income" ? "Recebi" : "Paguei"}</button>${t.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${t.id}" data-from-month="${t.postponedTo || monthKey(t.dueDate)}" title="Joga para o mês seguinte, marcada como atrasada">Adiar</button>` : ""}` : ""}${(t.recurring && !t.recurrenceId) || (t.recurrenceId && transactions.find((x) => x.id === t.recurrenceId)?.recurring) ? `<button class="small-btn" data-stop-series="${t.recurrenceId || t.id}" title="Deixa de repetir nos próximos meses">Parar de repetir</button>` : ""}${isCardPayment(t) ? "" : `<button class="small-btn" data-edit-tx="${t.parentId || t.id}"${t.parentId ? ' title="Edita a compra parcelada inteira"' : ""}>Editar</button>`}<button class="small-btn btn-danger" data-delete-tx="${t.parentId || t.id}"${t.parentId ? ' title="Remove a compra parcelada inteira"' : ""}>Remover</button></div></td></tr>`;
 }
 const txFilters = {
   account: { status: "all", month: "all", year: "all" },
@@ -1816,7 +1826,7 @@ function goalsHTML() {
         const needed = months
           ? Math.ceil(Math.max(0, g.targetCents - g.savedCents) / months)
           : null;
-        return `<section class="card goal-card"><div class="goal-top"><div><h2>${esc(g.name)}</h2><div class="section-sub">${g.deadline ? "Prazo: " + fmtDate(g.deadline) : "Sem prazo definido"}</div></div><span class="badge ${pct >= 100 ? "green" : "yellow"}">${pct.toFixed(0)}%</span></div><div class="goal-number">${money(g.savedCents)} <span class="muted" style="font-size:12px;font-weight:400">/ ${money(g.targetCents)}</span></div><div class="progress"><span style="width:${pct}%"></span></div><div class="stat-line"><span>Falta acumular</span><strong>${money(Math.max(0, g.targetCents - g.savedCents))}</strong></div><div class="stat-line"><span>Aporte distribuído</span><strong>${money(g.allocatedCents || 0)}</strong></div><div class="stat-line"><span>Aporte mensal necessário</span><strong>${needed === null ? "—" : money(needed)}</strong></div><div class="actions goal-actions"><button class="small-btn" data-edit-goal="${g.id}">Editar meta</button><button class="small-btn" data-add-goal="${g.id}">Registrar aporte</button><button class="small-btn" data-allocate-goal="${g.id}">Distribuir valor</button></div></section>`;
+        return `<section class="card goal-card"><div class="goal-top"><div><h2>${esc(g.name)}</h2><div class="section-sub">${g.deadline ? "Prazo: " + fmtDate(g.deadline) : "Sem prazo definido"}</div></div><span class="badge ${pct >= 100 ? "green" : "yellow"}">${pct.toFixed(0)}%</span></div><div class="goal-number">${money(g.savedCents)} <span class="muted" style="font-size:12px;font-weight:400">/ ${money(g.targetCents)}</span></div><div class="progress"><span style="width:${pct}%"></span></div><div class="stat-line"><span>Falta acumular</span><strong>${money(Math.max(0, g.targetCents - g.savedCents))}</strong></div><div class="stat-line"><span>Aporte distribuído</span><strong>${money(g.allocatedCents || 0)}</strong></div><div class="stat-line"><span>Aporte mensal necessário</span><strong>${needed === null ? "—" : money(needed)}</strong></div><div class="actions goal-actions"><button class="small-btn" data-edit-goal="${g.id}">Editar meta</button><button class="small-btn" data-add-goal="${g.id}">Registrar aporte</button><button class="small-btn" data-allocate-goal="${g.id}">Distribuir valor</button><button class="small-btn btn-danger" data-delete-goal="${g.id}">Remover meta</button></div></section>`;
       })
       .join("") || '<div class="card empty">Nenhuma meta cadastrada.</div>'
   }</div>`;
@@ -2122,6 +2132,32 @@ function bindView() {
       selectedSpendingCategoryId = spC.value;
       render();
     };
+  document.querySelectorAll("[data-stop-series]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const base = transactions.find((x) => x.id === b.dataset.stopSeries);
+        if (!base) return;
+        const fut = transactions.filter((x) => x.recurrenceId === base.id && x.status !== "paid" && !x.customized && (x.dueDate || "") > today());
+        if (!confirm(`Parar de repetir "${base.description}"? ${fut.length} lançamento(s) futuro(s) ainda não ${base.type === "income" ? "recebido(s)" : "pago(s)"} serão removidos. O que já aconteceu fica.`)) return;
+        base.recurring = false;
+        base.updatedAt = new Date().toISOString();
+        await put("transactions", base);
+        await clearPendingInstances(base.id, today());
+        await refresh();
+        render();
+        toast("Não repete mais.");
+      }),
+  );
+  document.querySelectorAll("[data-delete-goal]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const g = goals.find((x) => x.id === b.dataset.deleteGoal);
+        if (!g || !confirm(`Remover a meta "${g.name}"? Os lançamentos de aporte já feitos continuam nos Lançamentos; só a meta some.`)) return;
+        await del("goals", g.id);
+        await refresh();
+        render();
+      }),
+  );
   document.querySelectorAll("[data-edit-goal]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -2868,12 +2904,21 @@ function toggleTxFields() {
     .querySelector("#recurring-until-field")
     .classList.toggle("hidden", isInstance || !recurringOn);
   document.querySelector("#recurring-instance-note").classList.toggle("hidden", !isInstance);
+  const isCardExp = type === "expense" && method === "card";
   document.querySelector("#tx-date-label").childNodes[0].textContent =
-    type === "income" ? "Data de recebimento" : "Data do lançamento";
+    type === "income" ? "Data de recebimento" : isCardExp ? "Data da compra" : "Vencimento";
+  document.querySelector("#recurring-text").textContent =
+    type === "income"
+      ? "Receita fixa: repetir todo mês (ex.: salário). Deixe desmarcado para reembolso, venda ou renda extra."
+      : isCardExp
+        ? "Fixa no cartão: repetir todo mês (ex.: assinatura)"
+        : "Conta fixa: repetir todo mês (ex.: aluguel, luz, internet)";
   document.querySelector("#tx-date-note").textContent =
     type === "income"
-      ? "Informe a data fixa prevista para recebimento. O registro começa pendente até sua confirmação."
-      : "A data do lançamento começa em hoje e é usada como referência da despesa. O registro começa pendente até sua confirmação.";
+      ? "Use o dia em que o dinheiro cai (ex.: 05/01/2027). Se for fixa, os próximos meses repetem esse dia."
+      : isCardExp
+        ? "Dia em que você passou o cartão. A fatura é calculada sozinha pelo dia de fechamento."
+        : "Use o dia em que a conta vence, não o dia de hoje (ex.: aluguel vence dia 10 → 10/12/2026). Se for fixa, os próximos meses repetem esse dia.";
   fillSelects();
 }
 async function saveTransaction(e) {
@@ -2942,7 +2987,7 @@ async function saveTransaction(e) {
     return;
   }
   const referenceDate = f.get("dueDate") || today(),
-    entryDate = type === "expense" ? referenceDate : today(),
+    entryDate = referenceDate,
     base = {
       id: id || uuid(),
       type,
