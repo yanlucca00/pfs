@@ -208,3 +208,4 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
   .stat-line.clickable>strong:first-child{min-width:100%!important}
 }
 .tx-filters.five{grid-template-columns:repeat(5,minmax(0,1fr))}@media(max-width:850px){.tx-filters.five{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi-split{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 4px}.kpi-split>div{background:var(--surface-2);border-radius:8px;padding:7px 9px}.kpi-split span{display:block;font-size:10px;color:var(--slate)}.kpi-split strong{font-size:14px;font-variant-numeric:tabular-nums}
