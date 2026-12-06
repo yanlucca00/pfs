@@ -41,7 +41,7 @@
       </header>
       <div id="budget-alerts" class="view"></div>
       <section id="view" class="view"></section>
-      <footer class="footer">PFS V2.2 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
+      <footer class="footer">PFS V2.3 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
     </main>
   </div>
   <dialog id="transaction-dialog" class="modal">
@@ -113,7 +113,7 @@
     <form id="invoice-form" method="dialog">
       <input type="hidden" name="cardId" value=""><input type="hidden" name="invoiceKey" value="">
       <div class="modal-head"><div><div class="eyebrow">FATURA</div><h2>Pagar fatura</h2></div><button type="button" class="icon-btn" data-close="invoice-dialog">✕</button></div>
-      <div class="form-grid"><label>Conta de origem<select name="accountId"></select></label><label>Valor pago (R$)<input name="amount" type="text" inputmode="numeric" data-money required></label><label>Data do pagamento<input name="paidDate" type="date" required></label></div>
+      <div class="form-grid"><label>Conta de origem<select name="accountId"></select></label><label>Valor pago (R$)<input name="amount" type="text" inputmode="numeric" data-money required></label><label>Data do pagamento<input name="paidDate" type="date" required></label><label class="check-label wide settle-wrap"><input type="checkbox" name="settles"><span>Paguei a fatura inteira no banco: marcar como quitada mesmo se o valor for diferente do total no PFS</span></label></div>
       <p class="form-note" id="invoice-dialog-note"></p>
       <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="invoice-dialog">Cancelar</button><button class="btn btn-primary">Registrar pagamento</button></div>
     </form>

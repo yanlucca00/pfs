@@ -201,8 +201,9 @@ function buildInvoice(card, key, excludeId = null, limitOnly = false, keep = nul
     legacyPaid = items
       .filter((t) => t.status === "paid" && !t.settledByInvoice)
       .reduce((s, t) => s + t.amountCents, 0),
-    paid = paidByPayments + legacyPaid,
-    outstanding = Math.max(0, total - paid),
+    settledFlag = payments.some((p) => p.settlesInvoice),
+    paid = settledFlag ? Math.max(total, paidByPayments + legacyPaid) : paidByPayments + legacyPaid,
+    outstanding = settledFlag ? 0 : Math.max(0, total - paid),
     { closing, due } = invoiceDates(card, key),
     now = today(),
     status =
@@ -239,7 +240,7 @@ function allInvoices() {
 async function syncInvoiceStatuses() {
   let changed = false;
   for (const inv of allInvoices()) {
-    const settled = inv.total > 0 && inv.outstanding <= 0 && inv.payments.length > 0;
+    const settled = inv.total > 0 && inv.outstanding <= 0 && inv.payments.length > 0 && inv.status !== "open";
     for (const t of inv.items) {
       if (settled && t.status !== "paid") {
         Object.assign(t, { status: "paid", paidAt: inv.payments.at(-1).entryDate || today(), settledByInvoice: true });
@@ -1295,7 +1296,7 @@ function txRowHTML(t) {
 }
 const txFilters = {
   account: { status: "all", month: "all", year: "all" },
-  card: { status: "all", month: "all", year: "all" },
+  card: { status: "all", month: "all", year: "all", card: "all" },
 };
 function cardItemStatus(t) {
   if (isCardPayment(t)) return "paid";
@@ -1324,6 +1325,7 @@ function applyTxFilter(items, kind) {
     statusOf = kind === "card" ? cardItemStatus : accountItemStatus;
   return items.filter((t) => {
     const period = txPeriod(t, kind) || "";
+    if (f.card && f.card !== "all" && t.cardId !== f.card) return false;
     if (f.status !== "all" && statusOf(t) !== f.status) return false;
     if (f.year !== "all" && period.slice(0, 4) !== f.year) return false;
     if (f.month !== "all" && period.slice(5, 7) !== f.month) return false;
@@ -1338,7 +1340,8 @@ function txFilterBar(kind, items) {
       kind === "card"
         ? [["all", "Todas"], ["paid", "Pago (fatura paga)"], ["pending", "Em aberto"], ["overdue", "Atrasado (fatura vencida)"]]
         : [["all", "Todas"], ["paid", "Pago"], ["pending", "Em aberto (no prazo)"], ["overdue", "Atrasada / não paga"]];
-  return `<div class="dashboard-filter-grid tx-filters"><label>Situação<select data-txf="${kind}|status">${statuses.map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label>${monthLabel}<select data-txf="${kind}|month"><option value="all">Todos</option>${Array.from({ length: 12 }, (_, i) => pad2(i + 1)).map((m) => `<option value="${m}" ${f.month === m ? "selected" : ""}>${new Date(2020, Number(m) - 1, 1).toLocaleDateString("pt-BR", { month: "long" })}</option>`).join("")}</select></label><label>Ano<select data-txf="${kind}|year"><option value="all">Todos</option>${years.map((y) => `<option value="${y}" ${f.year === y ? "selected" : ""}>${y}</option>`).join("")}</select></label><label>&nbsp;<button class="small-btn" data-txf-clear="${kind}" ${f.status === "all" && f.month === "all" && f.year === "all" ? "disabled" : ""}>Limpar filtros</button></label></div>`;
+  const cardSel = kind === "card" ? `<label>Cartão<select data-txf="card|card"><option value="all">Todos</option>${cards.map((c) => `<option value="${c.id}" ${f.card === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : "";
+  return `<div class="dashboard-filter-grid tx-filters${kind === "card" ? " five" : ""}">${cardSel}<label>Situação<select data-txf="${kind}|status">${statuses.map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label>${monthLabel}<select data-txf="${kind}|month"><option value="all">Todos</option>${Array.from({ length: 12 }, (_, i) => pad2(i + 1)).map((m) => `<option value="${m}" ${f.month === m ? "selected" : ""}>${new Date(2020, Number(m) - 1, 1).toLocaleDateString("pt-BR", { month: "long" })}</option>`).join("")}</select></label><label>Ano<select data-txf="${kind}|year"><option value="all">Todos</option>${years.map((y) => `<option value="${y}" ${f.year === y ? "selected" : ""}>${y}</option>`).join("")}</select></label><label>&nbsp;<button class="small-btn" data-txf-clear="${kind}" ${f.status === "all" && f.month === "all" && f.year === "all" && (!f.card || f.card === "all") ? "disabled" : ""}>Limpar filtros</button></label></div>`;
 }
 // V1.5.2: quanto do total de despesas do mês é cartão de crédito.
 function cardShareHTML(key, rows, totals, total) {
@@ -1438,7 +1441,7 @@ function accountsHTML() {
                 )
                 .join("")}</div>`
             : "";
-        })()}<div class="actions" style="margin-top:12px"><button class="small-btn" data-edit-account="${a.id}">Editar</button><button class="small-btn btn-danger" data-delete-account="${a.id}">Remover</button></div></div>`;
+        })()}<div class="actions" style="margin-top:12px"><button class="small-btn" data-edit-account="${a.id}">Editar</button><button class="small-btn" data-fix-balance="${a.id}">Corrigir saldo</button><button class="small-btn btn-danger" data-delete-account="${a.id}">Remover</button></div></div>`;
       })
       .join("") ||
     '<div class="card empty">Nenhuma conta cadastrada. O PFS não presume saldos bancários.</div>'
@@ -1614,7 +1617,7 @@ ${sel.forecasts.length ? `<h2 style="font-size:15px;margin-top:16px">Assinaturas
     .join("")}</div>` : ""}
 ${sel.payments.length ? `<h2 style="font-size:15px;margin-top:16px">Pagamentos e abatimentos</h2><div class="list-stack">${sel.payments
     .map(
-      (p) => `<div class="row-item"><div><div class="row-title">${fmtDate(p.entryDate)} • ${esc(accounts.find((a) => a.id === p.accountId)?.name || "Conta removida")}</div></div><div class="actions"><strong class="money">${money(p.amountCents)}</strong><button class="small-btn btn-danger" data-delete-tx="${p.id}">Desfazer</button></div></div>`,
+      (p) => `<div class="row-item"><div><div class="row-title">${fmtDate(p.entryDate)} • ${esc(accounts.find((a) => a.id === p.accountId)?.name || "Conta removida")}</div></div><div class="actions"><strong class="money">${money(p.amountCents)}</strong>${p.settlesInvoice ? `<span class="badge green">Quitou a fatura</span><button class="small-btn" data-settle-pay="${p.id}">Não quitou</button>` : sel.outstanding > 0 && sel.status !== "open" && sel.status !== "future" ? `<button class="small-btn" data-settle-pay="${p.id}" title="Use se você pagou a fatura inteira no banco e o total do PFS ficou diferente">Quitou a fatura</button>` : ""}<button class="small-btn btn-danger" data-delete-tx="${p.id}">Desfazer</button></div></div>`,
     )
     .join("")}</div>` : ""}
 </section></div>`;
@@ -1649,6 +1652,7 @@ function fiesIsLate(x) {
 }
 function fiesAmount(x) {
   if (x.paid && x.paidCents) return x.paidCents;
+  if (x.customAmountCents) return x.customAmountCents;
   return fiesIsLate(x) && x.lateAmountCents ? x.lateAmountCents : x.amountCents || 0;
 }
 // Mês em que a parcela entra nas contas: o programado, ou o do vencimento.
@@ -1797,7 +1801,7 @@ function fiesHTML() {
             : fiesIsLate(x)
               ? '<span class="badge red">Atrasada</span>'
               : '<span class="badge yellow">A vencer</span>';
-        return `<tr><td>${esc(x.label)}</td><td>${fmtDate(x.dueDate)}</td><td class="money">${money(fiesAmount(x))}${!isPaid && fiesIsLate(x) && x.lateAmountCents ? `<div class="row-meta">em dia: ${money(x.amountCents)}</div>` : ""}</td><td>${badge}</td><td>${isPaid ? "—" : `<select data-fies-month="${x.id}" aria-label="Mês de pagamento de ${esc(x.label)}"><option value="">${fiesIsLate(x) ? "Não programada" : "No vencimento"}</option>${monthOpts.map((m) => `<option value="${m}" ${x.payMonth === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select>`}</td><td>${isPaid ? `<button class="small-btn" data-unpay-fies="${x.id}">Desfazer</button>` : `<button class="small-btn" data-fies-pay="${x.id}">Paguei</button>`}</td></tr>`;
+        return `<tr><td>${esc(x.label)}</td><td>${fmtDate(x.dueDate)}</td><td class="money">${money(fiesAmount(x))}${!isPaid && x.customAmountCents ? '<div class="row-meta">valor ajustado</div>' : !isPaid && fiesIsLate(x) && x.lateAmountCents ? `<div class="row-meta">em dia: ${money(x.amountCents)}</div>` : ""}</td><td>${badge}</td><td>${isPaid ? "—" : `<select data-fies-month="${x.id}" aria-label="Mês de pagamento de ${esc(x.label)}"><option value="">${fiesIsLate(x) ? "Não programada" : "No vencimento"}</option>${monthOpts.map((m) => `<option value="${m}" ${x.payMonth === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select>`}</td><td>${isPaid ? `<button class="small-btn" data-unpay-fies="${x.id}">Desfazer</button>` : `<div class="actions"><button class="small-btn" data-fies-pay="${x.id}">Paguei</button><button class="small-btn" data-fies-amount="${x.id}" title="Ajustar o valor desta parcela (juros)">Valor</button></div>`}</td></tr>`;
       })
       .join("") || '<tr><td colspan="6" class="empty">Nenhuma parcela neste filtro.</td></tr>'
   }</tbody></table></div></section>`;
@@ -1884,8 +1888,65 @@ function categoriesHTML() {
       "",
     )}</div><div id="category-detail" class="category-detail">Escolha uma categoria para abrir o resumo.</div><form id="category-form" class="toolbar" style="margin-top:22px"><input name="name" required placeholder="Nome da nova categoria"><select name="type"><option value="expense">Despesa</option><option value="income">Receita</option></select><button class="btn btn-primary">＋ Adicionar</button></form></section>`;
 }
+// V2.3: resumo em texto para colar na conversa com o Claude (o servidor não consegue ler o cofre).
+function analysisSummary() {
+  const cur = monthKey(today()),
+    months = [shiftMonth(cur, -2), shiftMonth(cur, -1), cur, shiftMonth(cur, 1)],
+    m = (c) => money(c).replace(/\u00a0/g, " "),
+    L = [];
+  L.push(`# Resumo PFS • gerado em ${fmtDate(today())}`);
+  L.push("", "## Contas");
+  for (const a of accounts) L.push(`- ${a.name}: saldo ${m(accountBalance(a))} • previsto fim do mês ${m(accountProjectedBalance(a))}`);
+  L.push("", "## Cartões");
+  for (const c of cards) {
+    const open = buildInvoice(c, currentInvoiceKey(c));
+    L.push(`- ${c.name}: limite ${m(c.limitCents || 0)} • utilizado ${m(cardUsedCents(c.id))} • fatura aberta ${invoiceLabel(open.key)} ${m(open.total)} (abatido ${m(open.paid)}) • teto ${c.budgetCents ? m(c.budgetCents) : "sem teto"} • fecha ${fmtDate(open.closing)}`);
+    for (const k of [1, 2, 3].map((i) => shiftMonth(open.key, i))) {
+      const inv = buildInvoice(c, k);
+      if (inv.total) L.push(`  - fatura ${invoiceLabel(k)} já comprometida: ${m(inv.total)}`);
+    }
+    const late = allInvoices().filter((i) => i.card.id === c.id && (i.status === "closed" || i.status === "overdue"));
+    for (const i of late) L.push(`  - fatura ${invoiceLabel(i.key)} ${i.status === "overdue" ? "VENCIDA" : "fechada"}: falta ${m(i.outstanding)}`);
+  }
+  for (const k of months) {
+    const list = monthTransactions(k),
+      inc = list.filter((t) => t.type === "income").reduce((s, t) => s + t.amountCents, 0),
+      exp = list.filter((t) => t.type === "expense"),
+      tot = exp.reduce((s, t) => s + t.amountCents, 0),
+      card = exp.filter((t) => t.paymentMethod === "card").reduce((s, t) => s + t.amountCents, 0),
+      fixed = exp.filter(isFixed).reduce((s, t) => s + t.amountCents, 0),
+      byCat = {};
+    for (const t of exp) byCat[categoryName(t.categoryId)] = (byCat[categoryName(t.categoryId)] || 0) + t.amountCents;
+    L.push("", `## ${invoiceLabel(k)}${k > cur ? " (previsão)" : k === cur ? " (mês atual)" : ""}`);
+    L.push(`- Receitas ${m(inc)} • Despesas ${m(tot)} (cartão ${m(card)}, fixas ${m(fixed)}) • Resultado ${m(inc - tot)}`);
+    const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+    if (cats.length) L.push("- Por categoria: " + cats.map(([n, v]) => `${n} ${m(v)}`).join("; "));
+    if (k === cur) {
+      const top = [...exp].sort((a, b) => b.amountCents - a.amountCents).slice(0, 10);
+      if (top.length) L.push("- Maiores despesas: " + top.map((t) => `${t.description} ${m(t.amountCents)}`).join("; "));
+    }
+  }
+  const pendingNow = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card" && t.status !== "paid" && (t.postponedTo || monthKey(t.dueDate)) <= cur);
+  if (pendingNow.length) {
+    L.push("", "## Contas em aberto até este mês");
+    for (const t of pendingNow) L.push(`- ${t.description} ${m(t.amountCents)} • venc. ${fmtDate(t.dueDate)}${t.status === "unpaid" ? " • ADIADA" : ""}`);
+  }
+  if (fies.length) {
+    const open = fies.filter((x) => !fiesIsPaid(x)), late = open.filter(fiesIsLate);
+    L.push("", "## FIES", `- ${fies.length - open.length} pagas • ${late.length} atrasadas (${m(late.reduce((s, x) => s + fiesAmount(x), 0))}) • ${open.length - late.length} a vencer • saldo ${m(open.reduce((s, x) => s + fiesAmount(x), 0))}`);
+    const plan = {};
+    for (const x of open.filter((x) => x.payMonth)) plan[x.payMonth] = (plan[x.payMonth] || 0) + fiesAmount(x);
+    const pk = Object.keys(plan).sort();
+    if (pk.length) L.push("- Programado: " + pk.map((k) => `${invoiceLabel(k)} ${m(plan[k])}`).join("; "));
+  }
+  if (goals.length) {
+    L.push("", "## Metas");
+    for (const g of goals) L.push(`- ${g.name}: ${m(g.savedCents || 0)} de ${m(g.targetCents || 0)}${g.targetDate ? " até " + fmtDate(g.targetDate) : ""}`);
+  }
+  return L.join("\n");
+}
 function backupHTML() {
-  return `<div class="grid two-col"><section class="card"><h2>Exportar backup</h2><p class="section-sub">Gera um arquivo JSON com todos os seus dados (sem criptografia). É o seu seguro se esquecer a senha do cofre: guarde em local seguro, fora do OneDrive da empresa. Para trazer os dados do PFS antigo, exporte lá e use Restaurar aqui.</p><button class="btn btn-primary" id="export-backup">⇩ Exportar backup JSON</button></section><section class="card"><h2>Restaurar backup</h2><p class="section-sub">A restauração substitui os registros atuais. Faça um backup antes de continuar.</p><input type="file" id="import-file" accept=".json,application/json"><button class="btn btn-danger" id="import-backup" style="margin-top:12px">Restaurar backup</button></section></div><div class="notice" style="margin-top:16px">Seus dados ficam criptografados na nuvem e no aparelho. Exporte um backup de vez em quando: se você esquecer a senha do cofre, só ele recupera os dados.</div>`;
+  return `<section class="card" style="margin-bottom:16px"><h2>Resumo para análise</h2><p class="section-sub">Seus dados ficam criptografados e ninguém consegue lê-los no servidor, nem o Claude. Para pedir uma análise, copie este resumo e cole na conversa. Ele leva saldos, faturas, totais por categoria, maiores despesas do mês, FIES e metas. Não leva senhas, números de cartão nem a lista completa de lançamentos. Leia antes de colar.</p><div class="actions"><button class="btn btn-primary" id="copy-summary">Copiar resumo</button><button class="btn btn-quiet" id="show-summary">Ver o texto</button></div><textarea id="summary-text" class="hidden" readonly style="width:100%;height:260px;margin-top:12px;font:12px/1.5 monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--white);color:var(--ink)"></textarea></section><div class="grid two-col"><section class="card"><h2>Exportar backup</h2><p class="section-sub">Gera um arquivo JSON com todos os seus dados (sem criptografia). É o seu seguro se esquecer a senha do cofre: guarde em local seguro, fora do OneDrive da empresa. Para trazer os dados do PFS antigo, exporte lá e use Restaurar aqui.</p><button class="btn btn-primary" id="export-backup">⇩ Exportar backup JSON</button></section><section class="card"><h2>Restaurar backup</h2><p class="section-sub">A restauração substitui os registros atuais. Faça um backup antes de continuar.</p><input type="file" id="import-file" accept=".json,application/json"><button class="btn btn-danger" id="import-backup" style="margin-top:12px">Restaurar backup</button></section></div><div class="notice" style="margin-top:16px">Seus dados ficam criptografados na nuvem e no aparelho. Exporte um backup de vez em quando: se você esquecer a senha do cofre, só ele recupera os dados.</div>`;
 }
 function bindView() {
   document.querySelectorAll("[data-edit-account]").forEach(
@@ -2159,6 +2220,23 @@ function bindView() {
       }),
   );
   document.querySelectorAll("[data-fies-pay]").forEach((b) => (b.onclick = () => openFiesPay(b.dataset.fiesPay)));
+  document.querySelectorAll("[data-fies-amount]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const x = fies.find((y) => y.id === b.dataset.fiesAmount);
+        if (!x) return;
+        const raw = prompt(`Valor de ${x.label} (R$). Deixe em branco para voltar ao padrão (${money(fiesIsLate(x) && x.lateAmountCents ? x.lateAmountCents : x.amountCents)}).`, x.customAmountCents ? maskBRL(String(x.customAmountCents)) : "");
+        if (raw === null) return;
+        const v = raw.trim() ? parseMoneyInput(raw) : 0;
+        if (raw.trim() && v <= 0) { alert("Valor inválido."); return; }
+        x.customAmountCents = v || null;
+        await put("fiesInstallments", x);
+        await refresh();
+        const y = window.scrollY;
+        render();
+        window.scrollTo(0, y);
+      }),
+  );
   document.querySelectorAll("[data-fies-month]").forEach(
     (sel) =>
       (sel.onchange = async () => {
@@ -2405,6 +2483,8 @@ function bindView() {
         const early = inv.status === "open" || inv.status === "future" || inv.status === "empty";
         f.elements.amount.value = early ? "" : maskBRL(String(inv.outstanding));
         f.elements.paidDate.value = today();
+        f.querySelector(".settle-wrap").classList.toggle("hidden", early);
+        f.elements.settles.checked = false;
         document.querySelector("#invoice-dialog h2").textContent = `${early ? "Abater valor na fatura" : "Pagar fatura"} ${card.name} • ${invoiceLabel(key)}`;
         document.querySelector("#invoice-dialog-note").textContent = early
           ? `Fatura ainda aberta: ${money(inv.total)} em compras, ${money(inv.paid)} já abatido, falta ${money(inv.outstanding)}. O valor sai da conta escolhida, é descontado desta fatura e libera limite. Pode abater quantas vezes quiser.`
@@ -2533,6 +2613,52 @@ function bindView() {
         render();
       }),
   );
+  const copyBtn = document.querySelector("#copy-summary");
+  if (copyBtn) {
+    const ta = document.querySelector("#summary-text");
+    document.querySelector("#show-summary").onclick = () => { ta.value = analysisSummary(); ta.classList.toggle("hidden"); };
+    copyBtn.onclick = async () => {
+      const txt = analysisSummary();
+      ta.value = txt;
+      try { await navigator.clipboard.writeText(txt); toast("Resumo copiado. Cole na conversa."); }
+      catch (e) { ta.classList.remove("hidden"); ta.select(); toast("Não deu para copiar sozinho: selecione o texto e copie."); }
+    };
+  }
+  document.querySelectorAll("[data-settle-pay]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const p = transactions.find((t) => t.id === b.dataset.settlePay);
+        if (!p) return;
+        if (!p.settlesInvoice && !confirm("Marcar esta fatura como quitada? As compras dela passam a contar como pagas, mesmo que o total no PFS seja diferente do valor pago.")) return;
+        p.settlesInvoice = !p.settlesInvoice;
+        p.updatedAt = new Date().toISOString();
+        await put("transactions", p);
+        await refresh();
+        render();
+      }),
+  );
+  document.querySelectorAll("[data-fix-balance]").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const a = accounts.find((x) => x.id === b.dataset.fixBalance);
+        if (!a) return;
+        const cur = accountBalance(a),
+          raw = prompt(`Saldo REAL que aparece hoje no app do banco para ${a.name} (R$).\nSaldo atual no PFS: ${money(cur)}.\nPode ser negativo (ex.: -150,00).`);
+        if (raw === null || !raw.trim()) return;
+        const neg = /^\s*-/.test(raw),
+          real = (neg ? -1 : 1) * parseMoneyInput(raw.replace("-", ""));
+        const diff = real - cur;
+        if (!diff) { alert("O saldo já está igual."); return; }
+        if (!confirm(`Saldo do PFS: ${money(cur)} → ${money(real)} (diferença de ${diff > 0 ? "+" : "−"}${money(Math.abs(diff))}). Os lançamentos continuam como estão; só o ponto de partida da conta muda. Confirmar?`)) return;
+        a.openingBalanceCents = (a.openingBalanceCents || 0) + diff;
+        a.balanceFixes = [...(a.balanceFixes || []), { date: today(), diffCents: diff }];
+        a.updatedAt = new Date().toISOString();
+        await put("accounts", a);
+        await refresh();
+        render();
+        toast("Saldo corrigido.");
+      }),
+  );
   document.querySelectorAll("[data-txf]").forEach(
     (el) =>
       (el.onchange = () => {
@@ -2547,7 +2673,7 @@ function bindView() {
     (b) =>
       (b.onclick = () => {
         const y = window.scrollY;
-        txFilters[b.dataset.txfClear] = { status: "all", month: "all", year: "all" };
+        txFilters[b.dataset.txfClear] = { status: "all", month: "all", year: "all", card: "all" };
         render();
         window.scrollTo(0, y);
       }),
@@ -2835,9 +2961,11 @@ async function saveInvoicePayment(e) {
     return;
   }
   const inv = buildInvoice(card, key);
-  if (amount > inv.outstanding && !confirm(`O valor passa do que está em aberto (${money(inv.outstanding)}). Registrar mesmo assim?`)) return;
+  if (amount > inv.outstanding && !e.target.elements.settles?.checked && !confirm(`O valor passa do que está em aberto (${money(inv.outstanding)}). Registrar mesmo assim?`)) return;
+  const settles = !!e.target.elements.settles?.checked;
   await put("transactions", {
     id: uuid(),
+    settlesInvoice: settles,
     type: "card_payment",
     description: `Pagamento fatura ${card.name} • ${invoiceLabel(key)}`,
     categoryId: null,

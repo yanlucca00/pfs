@@ -207,3 +207,4 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
   .stat-line.clickable{flex-wrap:wrap;row-gap:4px}
   .stat-line.clickable>strong:first-child{min-width:100%!important}
 }
+.tx-filters.five{grid-template-columns:repeat(5,minmax(0,1fr))}@media(max-width:850px){.tx-filters.five{grid-template-columns:repeat(2,minmax(0,1fr))}}
