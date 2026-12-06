@@ -231,3 +231,4 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
   .fc-nums{grid-column:1/-1;font-size:11px;color:var(--slate)}
   .forecast-card .legend-inline{display:none}
 }
+.tx-filters select{text-transform:none}

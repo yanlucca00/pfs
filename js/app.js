@@ -1534,16 +1534,40 @@ function cardsHTML() {
          .join("")}</div>`
      : '<div class="card empty">Nenhum cartão cadastrado. Clique em “Novo cartão” para começar.</div>'
  }
- <section class="card" style="margin-top:16px"><h2>Compras registradas no cartão</h2><div class="section-sub">A data de inclusão é preenchida automaticamente no lançamento.</div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Data inclusão</th><th>Cartão</th><th>Descrição</th><th>Valor total</th><th>Parcelas</th></tr></thead><tbody>${
-   transactions
-     .filter((t) => t.paymentMethod === "card" && !t.generatedFromCard)
-     .map(
-       (t) =>
-         `<tr><td>${fmtDate(t.entryDate)}</td><td>${esc(cards.find((c) => c.id === t.cardId)?.name || "—")}</td><td>${esc(t.description)}</td><td class="money">${money(t.originalAmountCents || t.amountCents)}</td><td>${t.installments || 1}x</td></tr>`,
-     )
-     .join("") ||
-   '<tr><td colspan="5" class="empty">Nenhuma compra cadastrada.</td></tr>'
- }</tbody></table></div></section>`;
+ ${cardPurchasesHTML()}`;
+}
+// V2.3.3: compras registradas no cartão com filtros e as faturas de cada parcela.
+const cpFilter = { card: "all", year: "all", month: "all", kind: "all" };
+function cardPurchasesHTML() {
+  const short = (k) => (k ? new Date(k + "-02T12:00:00").toLocaleDateString("pt-BR", { month: "short", year: "2-digit" }).replace(". de ", "/").replace(".", "") : "—"),
+    base = transactions.filter((t) => t.type === "expense" && t.paymentMethod === "card" && !t.generatedFromCard),
+    rows = base.map((t) => {
+      const parts = t.installments > 1 ? transactions.filter((x) => x.parentId === t.id).sort((a, b) => (a.installmentNumber || 0) - (b.installmentNumber || 0)) : [t],
+        keys = parts.map((x) => x.invoiceKey).filter(Boolean),
+        open = parts.filter((x) => x.status !== "paid"),
+        cur = monthKey(today());
+      return { t, parts, first: keys[0], last: keys.at(-1), open, openSum: open.reduce((s, x) => s + x.amountCents, 0), future: (t.entryDate || "") > today(), futureInv: keys.filter((k) => k > cur).length };
+    }),
+    years = [...new Set(base.map((t) => (t.entryDate || "").slice(0, 4)).filter(Boolean))].sort().reverse(),
+    f = cpFilter,
+    shown = rows
+      .filter((r) => (f.card === "all" || r.t.cardId === f.card) && (f.year === "all" || (r.t.entryDate || "").startsWith(f.year)) && (f.month === "all" || (r.t.entryDate || "").slice(5, 7) === f.month))
+      .filter((r) => f.kind === "all" || (f.kind === "inst" ? r.t.installments > 1 : f.kind === "open" ? r.openSum > 0 : f.kind === "futuredate" ? r.future : r.futureInv > 0))
+      .sort((a, b) => (b.t.entryDate || "").localeCompare(a.t.entryDate || "")),
+    futureDated = rows.filter((r) => r.future).length,
+    total = shown.reduce((s, r) => s + (r.t.originalAmountCents || r.t.amountCents), 0),
+    openTotal = shown.reduce((s, r) => s + r.openSum, 0),
+    sel = (name, opts, val) => `<select data-cpf="${name}">${opts.map(([v, l]) => `<option value="${v}" ${val === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  return `<section class="card" style="margin-top:16px"><div class="section-head"><div><h2>Compras registradas no cartão</h2><div class="section-sub">Mês e ano pela data da compra. A coluna Faturas mostra em quais faturas cada compra (ou parcela) cai.</div></div><span class="badge gray">${shown.length} compra(s) • ${money(total)} • em aberto ${money(openTotal)}</span></div>
+${futureDated ? `<div class="notice">${futureDated} compra(s) com <strong>data no futuro</strong>. Normalmente é erro de digitação na data. Use "Mostrar: Data no futuro" para ver quais são.</div>` : ""}
+<div class="dashboard-filter-grid tx-filters five"><label>Cartão${sel("card", [["all", "Todos"], ...cards.map((c) => [c.id, esc(c.name)])], f.card)}</label><label>Ano${sel("year", [["all", "Todos"], ...years.map((y) => [y, y])], f.year)}</label><label>Mês${sel("month", [["all", "Todos"], ...Array.from({ length: 12 }, (_, i) => [pad2(i + 1), new Date(2020, i, 1).toLocaleDateString("pt-BR", { month: "long" })])], f.month)}</label><label>Mostrar${sel("kind", [["all", "Todas"], ["inst", "Só parceladas"], ["futureinv", "Caem em faturas futuras"], ["open", "Com valor em aberto"], ["futuredate", "Data no futuro"]], f.kind)}</label><label>&nbsp;<button class="small-btn" data-cpf-clear ${Object.values(f).every((v) => v === "all") ? "disabled" : ""}>Limpar filtros</button></label></div>
+<div class="table-wrap"><table><thead><tr><th>Data da compra</th><th>Cartão</th><th>Descrição</th><th>Valor total</th><th>Parcelas</th><th>Faturas</th><th>Em aberto</th><th></th></tr></thead><tbody>${
+    shown
+      .map(
+        (r) => `<tr><td>${fmtDate(r.t.entryDate)}${r.future ? ' <span class="badge yellow">futura</span>' : ""}</td><td>${esc(cards.find((c) => c.id === r.t.cardId)?.name || "—")}</td><td><strong>${esc(r.t.description)}</strong><div class="row-meta">${esc(categoryName(r.t.categoryId))}</div></td><td class="money">${money(r.t.originalAmountCents || r.t.amountCents)}</td><td>${r.t.installments || 1}x${r.t.installments > 1 ? ` de ${money(r.parts[0]?.amountCents || 0)}` : ""}</td><td>${r.first === r.last ? short(r.first) : `${short(r.first)} → ${short(r.last)}`}${r.futureInv && r.t.installments > 1 ? `<div class="row-meta">${r.futureInv} parcela(s) em faturas futuras</div>` : ""}</td><td class="money">${r.openSum ? money(r.openSum) + (r.t.installments > 1 ? `<div class="row-meta">${r.open.length} parcela(s)</div>` : "") : '<span class="badge green">Pago</span>'}</td><td><div class="actions"><button class="small-btn" data-edit-tx="${r.t.id}">Editar</button><button class="small-btn btn-danger" data-delete-tx="${r.t.id}">Remover</button></div></td></tr>`,
+      )
+      .join("") || '<tr><td colspan="8" class="empty">Nenhuma compra com esses filtros.</td></tr>'
+  }</tbody></table></div></section>`;
 }
 
 function invoicesHTML() {
@@ -2749,6 +2773,8 @@ function bindView() {
       transactionsSort = txSort.value;
       render();
     };
+  document.querySelectorAll("[data-cpf]").forEach((el) => (el.onchange = () => { const y = window.scrollY; cpFilter[el.dataset.cpf] = el.value; render(); window.scrollTo(0, y); }));
+  document.querySelectorAll("[data-cpf-clear]").forEach((b) => (b.onclick = () => { const y = window.scrollY; Object.keys(cpFilter).forEach((k) => (cpFilter[k] = "all")); render(); window.scrollTo(0, y); }));
   const cmF = document.querySelector("#commit-filter"), cmS = document.querySelector("#commit-sort");
   const keepY = (fn) => () => { const y = window.scrollY; fn(); render(); window.scrollTo(0, y); };
   if (cmF) cmF.onchange = keepY(() => (commitFilter = cmF.value));
