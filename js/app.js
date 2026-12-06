@@ -809,44 +809,61 @@ function toast(text) {
 }
 
 // ---- Gráfico dos próximos 12 meses (saldo previsto e faturas)
+// V2.3.2: caixa dos próximos meses = o que entra x o que já está comprometido (sem gastos do dia a dia ainda não lançados).
+function monthCash(key) {
+  const cur = monthKey(today()),
+    unpaidMonth = (t) => { const m = t.postponedTo || shiftMonth(monthKey(t.dueDate), 1); return m < cur ? cur : m; },
+    inMonth = (t) => (t.status === "unpaid" ? unpaidMonth(t) === key : monthKey(t.dueDate || "") === key),
+    income = transactions.filter((t) => t.type === "income" && monthKey(t.dueDate || t.entryDate || "") === key).reduce((s, t) => s + t.amountCents, 0),
+    accountsV = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card" && inMonth(t)).reduce((s, t) => s + t.amountCents, 0),
+    invoices = allInvoices().filter((inv) => monthKey(inv.due) === key).reduce((s, inv) => s + inv.total, 0),
+    fiesV = fies.filter((x) => !fiesIsPaid(x) && (x.payMonth || !fiesIsLate(x)) && fiesMonth(x) === key).reduce((s, x) => s + fiesAmount(x) - fiesInstallmentPaidCents(x), 0),
+    out = accountsV + invoices + fiesV;
+  return { key, income, accounts: accountsV, invoices, fies: fiesV, out, free: income - out };
+}
 function forecastChartHTML(selectedKey) {
   const start = monthKey(today()),
-    data = Array.from({ length: 12 }, (_, i) => {
-      const key = shiftMonth(start, i),
-        end = dayInMonth(key, 31),
-        invoices = allInvoices().filter((inv) => monthKey(inv.due) === key).reduce((s, inv) => s + inv.total, 0),
-        fixed = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card" && monthKey(t.dueDate || "") === key).reduce((s, t) => s + t.amountCents, 0);
-      return { key, balance: projectedBalanceUntil(end).total, invoices, fixed };
-    }),
-    W = 1000, H = 230, padL = 70, padR = 20, padT = 20, padB = 40,
-    vals = data.flatMap((d) => [d.balance, d.invoices, 0]),
-    max = Math.max(...vals), min = Math.min(...vals),
-    span = max - min || 1,
-    x = (i) => padL + (i * (W - padL - padR)) / 11,
-    y = (v) => padT + ((max - v) * (H - padT - padB)) / span,
-    bw = ((W - padL - padR) / 12) * 0.45,
-    line = data.map((d, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(d.balance).toFixed(1)}`).join(" "),
-    ticks = [max, (max + min) / 2, min];
-  return `<section class="card forecast-card" style="margin-bottom:16px"><div class="section-head"><div><h2>Próximos 12 meses</h2><div class="section-sub">Linha: saldo previsto no fim do mês • Barras: faturas que vencem no mês. Passe o mouse para ver os valores; clique para abrir o mês.</div></div><div class="legend-inline"><span><i class="legend-dot" style="background:var(--chart-line)"></i>Saldo previsto</span><span><i class="legend-dot" style="background:var(--chart-bar)"></i>Faturas</span></div></div>
-<div class="forecast-wrap"><svg viewBox="0 0 ${W} ${H}" class="forecast-svg" role="img" aria-label="Saldo previsto e faturas dos próximos 12 meses">
-${ticks.map((t) => `<line x1="${padL}" x2="${W - padR}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid-line"/><text x="${padL - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end" class="axis-text">${money(t).replace(/,\d\d$/, "")}</text>`).join("")}
-${min < 0 ? `<line x1="${padL}" x2="${W - padR}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" class="zero-line"/>` : ""}
-${data.map((d, i) => `<rect x="${(x(i) - bw / 2).toFixed(1)}" y="${Math.min(y(d.invoices), y(0)).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.abs(y(0) - y(d.invoices)).toFixed(1)}" rx="3" class="fc-bar${d.key === selectedKey ? " sel" : ""}"/>`).join("")}
-<path d="${line}" class="fc-line" fill="none"/>
-${data.map((d, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(d.balance).toFixed(1)}" r="${d.key === selectedKey ? 6 : 4}" class="fc-dot${d.balance < 0 ? " neg" : ""}"/>`).join("")}
-${data.map((d, i) => `<text x="${x(i).toFixed(1)}" y="${H - 14}" text-anchor="middle" class="axis-text${d.key === selectedKey ? " sel" : ""}">${new Date(d.key + "-02T12:00:00").toLocaleDateString("pt-BR", { month: "short" }).replace(".", "")}${d.key.endsWith("-01") ? " " + d.key.slice(2, 4) : ""}</text>`).join("")}
-${data.map((d, i) => `<rect x="${(x(i) - (W - padL - padR) / 24).toFixed(1)}" y="0" width="${((W - padL - padR) / 12).toFixed(1)}" height="${H}" class="fc-hit" data-fc-key="${d.key}" data-fc-tip="${esc(invoiceLabel(d.key))}|${money(d.balance)}|${money(d.invoices)}|${money(d.fixed)}"/>`).join("")}
-</svg><div class="fc-tip hidden" id="fc-tip"></div></div></section>`;
+    N = 6,
+    data = Array.from({ length: N }, (_, i) => monthCash(shiftMonth(start, i))),
+    W = 1000, H = 250, padL = 70, padR = 20, padT = 34, padB = 40,
+    max = Math.max(1, ...data.flatMap((d) => [d.income, d.out])),
+    slot = (W - padL - padR) / N,
+    bw = slot * 0.26,
+    y = (v) => padT + ((max - v) * (H - padT - padB)) / max,
+    h = (v) => (v * (H - padT - padB)) / max,
+    ticks = [max, max / 2, 0],
+    short = (k) => new Date(k + "-02T12:00:00").toLocaleDateString("pt-BR", { month: "short" }).replace(".", "") + (k.endsWith("-01") ? " " + k.slice(2, 4) : ""),
+    kfmt = (v) => (Math.abs(v) >= 100000 ? (v < 0 ? "−" : "") + "R$ " + (Math.abs(v) / 100000).toFixed(1).replace(".", ",") + " mil" : money(v).replace(/,\d\d$/, ""));
+  const bars = data.map((d, i) => {
+    const cx = padL + slot * i + slot / 2, xi = cx - bw - 3, xo = cx + 3;
+    let yy = y(0), stack = "";
+    for (const [v, cls] of [[d.accounts, "fc-acc"], [d.invoices, "fc-inv"], [d.fies, "fc-fies"]]) {
+      if (!v) continue;
+      stack += `<rect x="${xo.toFixed(1)}" y="${(yy - h(v)).toFixed(1)}" width="${bw.toFixed(1)}" height="${h(v).toFixed(1)}" class="${cls}"/>`;
+      yy -= h(v);
+    }
+    const top = Math.min(y(d.income), y(d.out));
+    return `<rect x="${xi.toFixed(1)}" y="${y(d.income).toFixed(1)}" width="${bw.toFixed(1)}" height="${h(d.income).toFixed(1)}" rx="3" class="fc-in"/>${stack}
+<text x="${cx.toFixed(1)}" y="${(top - 8).toFixed(1)}" text-anchor="middle" class="fc-free${d.free < 0 ? " neg" : ""}">${d.free >= 0 ? "sobra " : "falta "}${kfmt(Math.abs(d.free))}</text>
+<text x="${cx.toFixed(1)}" y="${H - 14}" text-anchor="middle" class="axis-text${d.key === selectedKey ? " sel" : ""}">${short(d.key)}</text>
+<rect x="${(padL + slot * i).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" class="fc-hit${d.key === selectedKey ? " sel" : ""}" data-fc-key="${d.key}" data-fc-tip="${esc(invoiceLabel(d.key))}|${money(d.income)}|${money(d.accounts)}|${money(d.invoices)}|${money(d.fies)}|${money(d.free)}"/>`;
+  }).join("");
+  return `<section class="card forecast-card" style="margin-bottom:16px"><div class="section-head"><div><h2>Próximos 6 meses: entra x já comprometido</h2><div class="section-sub">Verde: receitas previstas. Coluna ao lado: contas, faturas do cartão e FIES que vencem no mês. "Sobra" é o que fica para os gastos do dia a dia que ainda não foram lançados. Toque no mês para abrir.</div></div><div class="legend-inline"><span><i class="legend-dot fc-in-dot"></i>Receitas</span><span><i class="legend-dot fc-acc-dot"></i>Contas</span><span><i class="legend-dot fc-inv-dot"></i>Faturas</span><span><i class="legend-dot fc-fies-dot"></i>FIES</span></div></div>
+<div class="forecast-wrap"><svg viewBox="0 0 ${W} ${H}" class="forecast-svg" role="img" aria-label="Receitas e compromissos dos próximos 6 meses">
+${ticks.map((t) => `<line x1="${padL}" x2="${W - padR}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid-line"/><text x="${padL - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end" class="axis-text">${kfmt(t)}</text>`).join("")}
+${bars}
+</svg><div class="fc-tip hidden" id="fc-tip"></div></div><div class="fc-list">${data.map((d) => `<button class="fc-row${d.key === selectedKey ? " sel" : ""}" data-fc-open="${d.key}"><span class="fc-m">${invoiceLabel(d.key)}</span><span class="fc-bars"><i class="fc-in" style="width:${(d.income / max) * 100}%"></i><i class="fc-out" style="width:${(d.out / max) * 100}%"></i></span><span class="fc-nums">entra ${money(d.income)} • sai ${money(d.out)}</span><strong class="${d.free < 0 ? "negative" : "positive"}">${d.free >= 0 ? "Sobra" : "Falta"} ${money(Math.abs(d.free))}</strong></button>`).join("")}</div></section>`;
 }
 function bindForecastChart() {
+  document.querySelectorAll("[data-fc-open]").forEach((b) => (b.onclick = () => { dashboardMonthKey = b.dataset.fcOpen; render(); window.scrollTo({ top: 0 }); }));
   const tip = document.querySelector("#fc-tip"),
     wrap = document.querySelector(".forecast-wrap");
   if (!tip || !wrap) return;
   wrap.querySelectorAll(".fc-hit").forEach((r) => {
     r.onmouseenter = r.onmousemove = (e) => {
-      const [label, bal, inv, fixed] = r.dataset.fcTip.split("|"),
+      const [label, inc, acc, inv, fiesV, free] = r.dataset.fcTip.split("|"),
         box = wrap.getBoundingClientRect();
-      tip.innerHTML = `<strong>${label}</strong><div>Saldo previsto: <b>${bal}</b></div><div>Faturas: ${inv}</div><div>Contas em conta: ${fixed}</div>`;
+      tip.innerHTML = `<strong>${label}</strong><div>Receitas: <b>${inc}</b></div><div>Contas: ${acc}</div><div>Faturas: ${inv}</div><div>FIES: ${fiesV}</div><div>Sobra: <b>${free}</b></div>`;
       tip.classList.remove("hidden");
       const left = Math.min(box.width - 190, Math.max(0, e.clientX - box.left + 12));
       tip.style.left = left + "px";
@@ -985,17 +1002,28 @@ function commitmentRow(c, key) {
   else act = `<button class="small-btn" data-pay-tx="${c.id}">${c.kind === "Recebimento" ? "Recebi" : "Paguei"}</button>${c.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${c.id}" data-from-month="${key}" title="Joga para o mês seguinte, marcada como atrasada">Adiar</button>` : ""}`;
   return `<tr><td><strong>${esc(c.name)}</strong><div class="row-meta">${c.kind}</div></td><td>${fmtDate(c.due)}</td><td class="money">${money(c.value)}</td><td>${st}</td><td><div class="actions">${act}</div></td></tr>`;
 }
+let commitFilter = "all", commitSort = "due";
 function commitmentsHTML(key, commitments, lateFies) {
-  const exp = commitments.filter((c) => c.type !== "income").sort((a, b) => a.due.localeCompare(b.due)),
-    inc = commitments.filter((c) => c.type === "income").sort((a, b) => a.due.localeCompare(b.due)),
+  const sorter = {
+      due: (a, b) => a.due.localeCompare(b.due),
+      "value-desc": (a, b) => b.value - a.value,
+      "value-asc": (a, b) => a.value - b.value,
+      name: (a, b) => a.name.localeCompare(b.name, "pt-BR", { sensitivity: "base" }),
+      status: (a, b) => (a.status === "paid") - (b.status === "paid") || a.due.localeCompare(b.due),
+    }[commitSort] || ((a, b) => a.due.localeCompare(b.due)),
+    keepF = (c) => commitFilter === "all" || (commitFilter === "open" ? c.status !== "paid" && c.status !== "postponed" : commitFilter === "paid" ? c.status === "paid" : c.status === "overdue" || c.status === "unpaid" || (c.status === "pending" && c.due < today())),
+    allExp = commitments.filter((c) => c.type !== "income"),
+    allInc = commitments.filter((c) => c.type === "income"),
+    exp = allExp.filter(keepF).sort(sorter),
+    inc = allInc.filter(keepF).sort(sorter),
     openSum = (l) => l.filter((c) => c.status !== "paid" && c.status !== "postponed").reduce((s, c) => s + c.value, 0),
     paidSum = (l) => l.filter((c) => c.status === "paid").reduce((s, c) => s + c.value, 0),
     head = "<thead><tr><th>Descrição</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th></th></tr></thead>",
     lateLine = lateFies.length
       ? `<div class="notice red" style="margin:10px 0 0">FIES: ${lateFies.length} parcela(s) atrasada(s) sem mês programado (${money(lateFies.reduce((s, x) => s + fiesAmount(x), 0))}). Elas não entram nas contas até você escolher o mês. <button class="small-btn" data-goto="fies">Programar</button></div>`
       : "";
-  const block = (title, sub, list, emptyTxt, cls) => `<div class="commit-block"><div class="section-head" style="margin:6px 0 8px"><div><h2 style="font-size:15px">${title}</h2><div class="section-sub">${sub}</div></div><div class="commit-totals"><span class="${cls}">${money(openSum(list))}</span> em aberto${paidSum(list) ? ` • ${money(paidSum(list))} ${cls === "positive" ? "recebidos" : "pagos"}` : ""}</div></div>${list.length ? `<div class="table-wrap"><table>${head}<tbody>${list.map((c) => commitmentRow(c, key)).join("")}</tbody></table></div>` : `<div class="empty">${emptyTxt}</div>`}</div>`;
-  return `<section class="card commitments-card"><div class="section-head"><div><h2>Compromissos de ${monthName(key)}</h2><div class="section-sub">Inclui contas adiadas de meses anteriores e parcelas do FIES programadas para este mês</div></div></div>${block("Despesas", "Contas, faturas e dívidas", exp, "Nenhuma despesa com vencimento neste mês.", "negative")}${lateLine}<div style="height:14px"></div>${block("Receitas", "Salário e outros recebimentos", inc, "Nenhuma receita prevista neste mês.", "positive")}</section>`;
+  const block = (title, sub, list, emptyTxt, cls, all) => `<div class="commit-block"><div class="section-head" style="margin:6px 0 8px"><div><h2 style="font-size:15px">${title}</h2><div class="section-sub">${sub}</div></div><div class="commit-totals"><span class="${cls}">${money(openSum(all))}</span> em aberto${paidSum(all) ? ` • ${money(paidSum(all))} ${cls === "positive" ? "recebidos" : "pagos"}` : ""}</div></div>${list.length ? `<div class="table-wrap"><table>${head}<tbody>${list.map((c) => commitmentRow(c, key)).join("")}</tbody></table></div>` : `<div class="empty">${emptyTxt}</div>`}</div>`;
+  return `<section class="card commitments-card"><div class="section-head"><div><h2>Compromissos de ${monthName(key)}</h2><div class="section-sub">Inclui contas adiadas de meses anteriores e parcelas do FIES programadas para este mês</div></div><div class="actions commit-controls"><label class="period-filter">Mostrar<select id="commit-filter">${[["all", "Todos"], ["open", "Falta pagar / receber"], ["paid", "Pagos / recebidos"], ["late", "Atrasados"]].map(([v, l]) => `<option value="${v}" ${commitFilter === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label class="period-filter">Ordenar<select id="commit-sort">${[["due", "Vencimento"], ["value-desc", "Valor (maior)"], ["value-asc", "Valor (menor)"], ["name", "Nome (A-Z)"], ["status", "Abertos primeiro"]].map(([v, l]) => `<option value="${v}" ${commitSort === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div></div>${block("Despesas", "Contas, faturas e dívidas", exp, commitFilter === "all" ? "Nenhuma despesa com vencimento neste mês." : "Nada neste filtro.", "negative", allExp)}${lateLine}<div style="height:14px"></div>${block("Receitas", "Salário e outros recebimentos", inc, commitFilter === "all" ? "Nenhuma receita prevista neste mês." : "Nada neste filtro.", "positive", allInc)}</section>`;
 }
 function dashboardHTML() {
   const curKey = monthKey(today());
@@ -1103,13 +1131,13 @@ function dashboardHTML() {
   commitments.push(...fiesPending);
   const fiesLateUnscheduled = key === curKey ? fies.filter((x) => !fiesIsPaid(x) && fiesIsLate(x) && !x.payMonth) : [];
   const invoicesDue = allInvoices()
-    .filter((inv) => inv.outstanding > 0 && monthKey(inv.due) === key)
+    .filter((inv) => inv.total > 0 && monthKey(inv.due) === key)
     .map((inv) => ({
       id: inv.card.id + "|" + inv.key,
-      name: "Fatura " + inv.card.name,
+      name: "Fatura " + inv.card.name + (inv.outstanding > 0 && inv.paid > 0 ? ` (pago ${money(inv.paid)} de ${money(inv.total)})` : ""),
       due: inv.due,
-      value: inv.outstanding,
-      status: inv.status === "overdue" ? "overdue" : "pending",
+      value: inv.outstanding > 0 ? inv.outstanding : inv.paid,
+      status: inv.outstanding <= 0 ? "paid" : inv.status === "overdue" ? "overdue" : "pending",
       kind: "Fatura",
       type: "expense",
     }));
@@ -1158,13 +1186,14 @@ function dashboardHTML() {
   return nav + forecastChartHTML(key) + `<div class="grid two-col"><div class="card card-ratio navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Cartão em relação à receita • meta 20%</div><div class="kpi-value ${cardPct <= 20 ? "positive" : "negative"}">${cardPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(cardSpend)} no cartão de ${money(income)} em receitas</div><div class="ratio-track"><span style="width:${Math.min(100, (cardPct / 20) * 100)}%;background:${cardPct <= 20 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${cardPct <= 20 ? "Dentro da meta de 20%." : "Meta de 20% ultrapassada."}</div></div><div class="card card-ratio navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Despesas totais em relação à receita</div><div class="kpi-value ${overallPct <= 100 ? "positive" : "negative"}">${overallPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(nonCardSpend)} fora do cartão + ${money(cardSpend)} no cartão = ${money(overallSpend)} de ${money(income)}</div><div class="ratio-track"><span style="width:${Math.min(100, overallPct)}%;background:${overallPct <= 100 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${overallPct <= 100 ? "Dentro das receitas." : "As despesas superam as receitas."}</div></div></div>${isFuture ? `<div class="notice">Previsão para ${monthName(key)}: contas fixas, parcelas, receitas cadastradas e faturas previstas. Assinaturas previstas não entram até serem lançadas na fatura. Gastos variáveis ainda não lançados não aparecem; o valor real tende a ser maior.</div>` : isPast ? `<div class="notice">Mês anterior: ${monthName(key)}.</div>` : ""}<div class="grid kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
 ${key === curKey ? `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo das contas cadastradas</div><div class="kpi-value">${money(balance)}</div><div class="kpi-foot">${accounts.length} conta(s) • previsto no fim do mês: <strong>${money(proj.total)}</strong></div><div class="kpi-accent"></div></div>` : isFuture ? `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo previsto no fim de ${monthName(key)}</div><div class="kpi-value ${proj.total >= 0 ? "" : "negative"}">${money(proj.total)}</div><div class="kpi-foot">Hoje ${money(proj.confirmed)} ${proj.pendingAccount >= 0 ? "+" : "−"} ${money(Math.abs(proj.pendingAccount))} em contas/receitas − ${money(proj.invoices)} em faturas</div><div class="kpi-accent"></div></div>` : `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo atual das contas</div><div class="kpi-value">${money(balance)}</div><div class="kpi-foot">Saldo de hoje (mês anterior selecionado)</div><div class="kpi-accent"></div></div>`}
 <div class="card kpi green navable" data-nav="transactions" title="Abrir lançamentos"><div class="kpi-label">Receitas do mês • registradas</div><div class="kpi-value positive">${money(income)}</div>${(() => {
-  const inc = list.filter((t) => t.type === "income"), got = inc.filter((t) => t.status === "paid").reduce((s, t) => s + t.amountCents, 0);
-  return `<div class="kpi-split"><div><span>Recebido</span><strong class="positive">${money(got)}</strong></div><div><span>Falta receber</span><strong>${money(income - got)}</strong></div></div><div class="kpi-foot">Recebido = o que você marcou como "Recebi"</div>`;
+  const inc = commitments.filter((c) => c.type === "income"), got = inc.filter((c) => c.status === "paid").reduce((s, c) => s + c.value, 0), rest = inc.filter((c) => c.status !== "paid").reduce((s, c) => s + c.value, 0);
+  return `<div class="kpi-split"><div><span>Recebido</span><strong class="positive">${money(got)}</strong></div><div><span>Falta receber</span><strong>${money(rest)}</strong></div></div><div class="kpi-foot">Recebido = o que você marcou como "Recebi"</div>`;
 })()}<div class="kpi-accent"></div></div>
 <div class="card kpi red navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Despesas do mês • registradas</div><div class="kpi-value negative">${money(expense)}</div>${(() => {
-  const exp = list.filter((t) => t.type === "expense"), paidV = exp.filter((t) => t.status === "paid").reduce((s, t) => s + t.amountCents, 0),
-    cardOpen = exp.filter((t) => t.status !== "paid" && t.paymentMethod === "card").reduce((s, t) => s + t.amountCents, 0);
-  return `<div class="kpi-split"><div><span>Pago</span><strong>${money(paidV)}</strong></div><div><span>Falta pagar</span><strong class="negative">${money(expense - paidV)}</strong></div></div><div class="kpi-foot">${cardOpen ? `Inclui ${money(cardOpen)} no cartão, pagos quando a fatura for paga` : "Compras no cartão contam como pagas quando a fatura é paga"}</div>`;
+  const ex = commitments.filter((c) => c.type !== "income"),
+    paidV = ex.filter((c) => c.status === "paid").reduce((s, c) => s + c.value, 0),
+    openV = ex.filter((c) => c.status !== "paid" && c.status !== "postponed").reduce((s, c) => s + c.value, 0);
+  return `<div class="kpi-split"><div><span>Pago no mês</span><strong>${money(paidV)}</strong></div><div><span>Falta pagar</span><strong class="negative">${money(openV)}</strong></div></div><div class="kpi-foot">Pago e falta pagar seguem a lista de Compromissos abaixo (contas, faturas e FIES que vencem no mês)</div>`;
 })()}<div class="kpi-accent"></div></div>
 </div>
 ${commitmentsHTML(key, commitments, fiesLateUnscheduled)}
@@ -2720,6 +2749,10 @@ function bindView() {
       transactionsSort = txSort.value;
       render();
     };
+  const cmF = document.querySelector("#commit-filter"), cmS = document.querySelector("#commit-sort");
+  const keepY = (fn) => () => { const y = window.scrollY; fn(); render(); window.scrollTo(0, y); };
+  if (cmF) cmF.onchange = keepY(() => (commitFilter = cmF.value));
+  if (cmS) cmS.onchange = keepY(() => (commitSort = cmS.value));
   const txCat = document.querySelector("#tx-cat");
   if (txCat)
     txCat.onchange = () => {

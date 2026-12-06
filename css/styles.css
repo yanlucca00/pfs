@@ -209,3 +209,25 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
 }
 .tx-filters.five{grid-template-columns:repeat(5,minmax(0,1fr))}@media(max-width:850px){.tx-filters.five{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .kpi-split{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 4px}.kpi-split>div{background:var(--surface-2);border-radius:8px;padding:7px 9px}.kpi-split span{display:block;font-size:10px;color:var(--slate)}.kpi-split strong{font-size:14px;font-variant-numeric:tabular-nums}
+.forecast-svg .fc-in{fill:#91C483}.forecast-svg .fc-acc{fill:#566575}.forecast-svg .fc-inv{fill:#9AA6B2}.forecast-svg .fc-fies{fill:#E0B600}
+.fc-in-dot{background:#91C483}.fc-acc-dot{background:#566575}.fc-inv-dot{background:#9AA6B2}.fc-fies-dot{background:#E0B600}
+.forecast-svg .fc-free{font-size:13px;font-weight:700;fill:#527f48}.forecast-svg .fc-free.neg{fill:#d94a4a}
+.forecast-svg .fc-hit.sel{fill:rgba(86,101,117,.07)}
+:root[data-theme="dark"] .forecast-svg .fc-acc,:root[data-theme="dark"] .fc-acc-dot{fill:#8aa0b8;background:#8aa0b8}
+:root[data-theme="dark"] .forecast-svg .fc-inv,:root[data-theme="dark"] .fc-inv-dot{fill:#4d5b6b;background:#4d5b6b}
+:root[data-theme="dark"] .forecast-svg .fc-free{fill:#9fd38f}:root[data-theme="dark"] .forecast-svg .fc-free.neg{fill:#ff8a8a}
+.legend-inline{flex-wrap:wrap}
+.fc-list{display:none}
+@media(max-width:700px){
+  .forecast-wrap{display:none}
+  .fc-list{display:grid;gap:8px;margin-top:8px}
+  .fc-row{display:grid;grid-template-columns:1fr auto;gap:4px 10px;text-align:left;border:1px solid var(--line);border-radius:10px;padding:10px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+  .fc-row.sel{border-color:var(--accent,var(--slate));box-shadow:0 0 0 1px var(--accent,var(--slate))}
+  .fc-m{font-weight:700;font-size:13px}
+  .fc-row strong{font-size:13px;text-align:right}
+  .fc-bars{grid-column:1/-1;display:grid;gap:3px}
+  .fc-bars i{display:block;height:6px;border-radius:4px;min-width:2px}
+  .fc-bars .fc-in{background:#91C483}.fc-bars .fc-out{background:#566575}
+  .fc-nums{grid-column:1/-1;font-size:11px;color:var(--slate)}
+  .forecast-card .legend-inline{display:none}
+}
