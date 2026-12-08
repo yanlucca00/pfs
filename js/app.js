@@ -1032,9 +1032,9 @@ function commitmentRow(c, key, checks) {
   else if (c.kind === "Dívida") act = `<button class="small-btn" data-fies-pay="${c.id}">Paguei</button><button class="small-btn" data-postpone-fies="${c.id}" data-from-month="${key}">Adiar</button>`;
   else if (c.kind === "Fatura") act = `<button class="small-btn" data-open-invoice="${c.id}">Abrir fatura</button>`;
   else act = `<button class="small-btn" data-pay-tx="${c.id}">${c.kind === "Recebimento" ? "Recebi" : "Paguei"}</button>${c.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${c.id}" data-from-month="${key}" title="Joga para o mês seguinte, marcada como atrasada">Adiar</button>` : ""}`;
-  return `<tr${ok ? ' class="row-checked"' : ""}><td><input type="checkbox" class="check-tx" data-check-commit="${esc(c.id)}" data-check-month="${key}" ${ok ? "checked" : ""} aria-label="Conferido: ${esc(c.name)}"></td><td><strong>${esc(c.name)}</strong><div class="row-meta">${c.kind}</div></td><td>${fmtDate(c.due)}</td><td class="money">${money(c.value)}</td><td>${st}</td><td><div class="actions">${act}</div></td></tr>`;
+  return `<tr${ok ? ' class="row-checked"' : ""}><td><input type="checkbox" class="check-tx" data-check-commit="${esc(c.id)}" data-check-month="${key}" ${ok ? "checked" : ""} aria-label="Conferido: ${esc(c.name)}"></td><td><strong>${esc(c.name)}</strong><div class="row-meta">${c.kind}${c.cat && c.kind !== "Dívida" && c.kind !== "Fatura" ? " • " + esc(c.cat) : ""}</div></td><td>${fmtDate(c.due)}</td><td class="money">${money(c.value)}</td><td>${st}</td><td><div class="actions">${act}</div></td></tr>`;
 }
-let commitFilter = "all", commitSort = "due";
+let commitFilter = "all", commitSort = "due", commitCat = "all";
 function commitmentsHTML(key, commitments, lateFies) {
   const sorter = {
       due: (a, b) => a.due.localeCompare(b.due),
@@ -1044,8 +1044,10 @@ function commitmentsHTML(key, commitments, lateFies) {
       status: (a, b) => (a.status === "paid") - (b.status === "paid") || a.due.localeCompare(b.due),
     }[commitSort] || ((a, b) => a.due.localeCompare(b.due)),
     keepF = (c) => commitFilter === "all" || (commitFilter === "open" ? c.status !== "paid" && c.status !== "postponed" : commitFilter === "paid" ? c.status === "paid" : c.status === "overdue" || c.status === "unpaid" || (c.status === "pending" && c.due < today())),
-    allExp = commitments.filter((c) => c.type !== "income"),
-    allInc = commitments.filter((c) => c.type === "income"),
+    catList = [...new Set(commitments.map((c) => c.cat || "Sem categoria"))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    catF = (c) => commitCat === "all" || (c.cat || "Sem categoria") === commitCat,
+    allExp = commitments.filter((c) => c.type !== "income" && catF(c)),
+    allInc = commitments.filter((c) => c.type === "income" && catF(c)),
     exp = allExp.filter(keepF).sort(sorter),
     inc = allInc.filter(keepF).sort(sorter),
     openSum = (l) => l.filter((c) => c.status !== "paid" && c.status !== "postponed").reduce((s, c) => s + c.value, 0),
@@ -1060,7 +1062,7 @@ function commitmentsHTML(key, commitments, lateFies) {
       ? `<div class="notice red" style="margin:10px 0 0">FIES: ${lateFies.length} parcela(s) atrasada(s) sem mês programado (${money(lateFies.reduce((s, x) => s + fiesAmount(x), 0))}). Elas não entram nas contas até você escolher o mês. <button class="small-btn" data-goto="fies">Programar</button></div>`
       : "";
   const block = (title, sub, list, emptyTxt, cls, all) => `<div class="commit-block"><div class="section-head" style="margin:6px 0 8px"><div><h2 style="font-size:15px">${title}</h2><div class="section-sub">${sub}</div></div><div class="commit-totals"><span class="${cls}">${money(openSum(all))}</span> em aberto${paidSum(all) ? ` • ${money(paidSum(all))} ${cls === "positive" ? "recebidos" : "pagos"}` : ""}</div></div>${all.length ? checkLine(all) : ""}${list.length ? `<div class="table-wrap"><table>${head}<tbody>${list.map((c) => commitmentRow(c, key, checks)).join("")}</tbody></table></div>` : `<div class="empty">${emptyTxt}</div>`}</div>`;
-  return `<section class="card commitments-card"><div class="section-head"><div><h2>Compromissos de ${monthName(key)}</h2><div class="section-sub">Inclui contas adiadas de meses anteriores e parcelas do FIES programadas para este mês</div></div><div class="actions commit-controls"><button class="small-btn" data-uncheck-month="${key}" ${checks.size ? "" : "disabled"}>Desmarcar todos</button><label class="period-filter">Mostrar<select id="commit-filter">${[["all", "Todos"], ["open", "Falta pagar / receber"], ["paid", "Pagos / recebidos"], ["late", "Atrasados"]].map(([v, l]) => `<option value="${v}" ${commitFilter === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label class="period-filter">Ordenar<select id="commit-sort">${[["due", "Vencimento"], ["value-desc", "Valor (maior)"], ["value-asc", "Valor (menor)"], ["name", "Nome (A-Z)"], ["status", "Abertos primeiro"]].map(([v, l]) => `<option value="${v}" ${commitSort === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div></div>${block("Despesas", "Contas, faturas e dívidas", exp, commitFilter === "all" ? "Nenhuma despesa com vencimento neste mês." : "Nada neste filtro.", "negative", allExp)}${lateLine}<div style="height:14px"></div>${block("Receitas", "Salário e outros recebimentos", inc, commitFilter === "all" ? "Nenhuma receita prevista neste mês." : "Nada neste filtro.", "positive", allInc)}</section>`;
+  return `<section class="card commitments-card"><div class="section-head"><div><h2>Compromissos de ${monthName(key)}</h2><div class="section-sub">Inclui contas adiadas de meses anteriores e parcelas do FIES programadas para este mês</div></div><div class="actions commit-controls"><button class="small-btn" data-uncheck-month="${key}" ${checks.size ? "" : "disabled"}>Desmarcar todos</button><label class="period-filter">Categoria<select id="commit-cat"><option value="all">Todas</option>${catList.map((c) => `<option value="${esc(c)}" ${commitCat === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label><label class="period-filter">Mostrar<select id="commit-filter">${[["all", "Todos"], ["open", "Falta pagar / receber"], ["paid", "Pagos / recebidos"], ["late", "Atrasados"]].map(([v, l]) => `<option value="${v}" ${commitFilter === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label class="period-filter">Ordenar<select id="commit-sort">${[["due", "Vencimento"], ["value-desc", "Valor (maior)"], ["value-asc", "Valor (menor)"], ["name", "Nome (A-Z)"], ["status", "Abertos primeiro"]].map(([v, l]) => `<option value="${v}" ${commitSort === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div></div>${block("Despesas", "Contas, faturas e dívidas", exp, commitFilter === "all" ? "Nenhuma despesa com vencimento neste mês." : "Nada neste filtro.", "negative", allExp)}${lateLine}<div style="height:14px"></div>${block("Receitas", "Salário e outros recebimentos", inc, commitFilter === "all" ? "Nenhuma receita prevista neste mês." : "Nada neste filtro.", "positive", allInc)}</section>`;
 }
 let resumoMonthKey = null, resumoFollow = null;
 function resumoHTML(dashKey) {
@@ -1153,6 +1155,7 @@ function dashboardHTML() {
       status: "unpaid",
       kind: "Conta atrasada",
       type: t.type,
+      cat: categoryName(t.categoryId),
     })),
     ...pending.map((t) => ({
       id: t.id,
@@ -1163,6 +1166,7 @@ function dashboardHTML() {
       postponedTo: t.postponedTo,
       kind: t.type === "income" ? "Recebimento" : isFixed(t) ? "Conta fixa" : "Conta",
       type: t.type,
+      cat: categoryName(t.categoryId),
     })),
   ];
   const fiesPending = fies
@@ -1175,6 +1179,7 @@ function dashboardHTML() {
       status: fiesIsLate(x) ? "overdue" : "pending",
       kind: "Dívida",
       type: "expense",
+      cat: "FIES",
     }));
   commitments.push(...fiesPending);
   const fiesLateUnscheduled = key === curKey ? fies.filter((x) => !fiesIsPaid(x) && fiesIsLate(x) && !x.payMonth) : [];
@@ -1188,6 +1193,7 @@ function dashboardHTML() {
       status: inv.outstanding <= 0 ? "paid" : inv.status === "overdue" ? "overdue" : "pending",
       kind: "Fatura",
       type: "expense",
+      cat: "Fatura de cartão",
     }));
   commitments.push(...invoicesDue);
   const goalsHTMLText =
@@ -2897,6 +2903,8 @@ function bindView() {
   const keepY = (fn) => () => { const y = window.scrollY; fn(); render(); window.scrollTo(0, y); };
   if (cmF) cmF.onchange = keepY(() => (commitFilter = cmF.value));
   if (cmS) cmS.onchange = keepY(() => (commitSort = cmS.value));
+  const cmC = document.querySelector("#commit-cat");
+  if (cmC) cmC.onchange = keepY(() => (commitCat = cmC.value));
   const txCat = document.querySelector("#tx-cat");
   if (txCat)
     txCat.onchange = () => {
