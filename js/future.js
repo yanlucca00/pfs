@@ -120,6 +120,18 @@ function futInstallments(k, noNew) {
   }
   return sum;
 }
+// Lançamentos avulsos (não fixos, fora do cartão) já cadastrados para o mês, inclusive contas adiadas para ele.
+function futOneOff(k) {
+  const cur = monthKey(today());
+  let inc = 0, exp = 0;
+  for (const t of transactions) {
+    if (isFixed(t) || t.paymentMethod === "card" || t.status === "paid" || t.fiesId || isCardPayment(t)) continue;
+    const m = t.status === "unpaid" ? (t.postponedTo || shiftMonth(monthKey(t.dueDate), 1)) : monthKey(t.dueDate || t.entryDate);
+    if ((m < cur ? cur : m) !== k) continue;
+    if (t.type === "income") inc += t.amountCents; else if (t.type === "expense") exp += t.amountCents;
+  }
+  return { inc, exp };
+}
 function futFies(k) {
   return fies.filter((x) => !fiesIsPaid(x) && (x.payMonth || !fiesIsLate(x)) && fiesMonth(x) === k).reduce((s, x) => s + fiesAmount(x) - fiesInstallmentPaidCents(x), 0);
 }
@@ -151,6 +163,9 @@ function futProject(simulated) {
       const v = simulated && futState.edits[it.id] !== undefined ? futState.edits[it.id] : it.amountCents;
       if (it.type === "income") inc += v; else fixed += v;
     }
+    const one = futOneOff(k);
+    inc += one.inc;
+    fixed += one.exp;
     if (simulated) for (const x of futState.extras) {
       if (x.from && k < x.from) continue;
       if (x.once && k !== (x.from || start)) continue;
@@ -169,6 +184,7 @@ function futProject(simulated) {
   return { rows, startBal, base };
 }
 function futureHTML() {
+  futLoad();
   const cur = monthKey(today()), sim = futProject(true), now = futProject(false), base = sim.base,
     c = futState.car,
     avg = (r) => Math.round(r.reduce((s, x) => s + x.free, 0) / r.length),
@@ -183,9 +199,9 @@ function futureHTML() {
     },
     incs = base.items.filter((i) => i.type === "income"),
     exps = base.items.filter((i) => i.type === "expense").sort((a, b) => b.amountCents - a.amountCents),
-    extraLine = (x) => `<div class="fut-line extra"><div class="fut-name"><strong>${esc(x.name)}</strong><span class="row-meta">${x.type === "income" ? "Receita" : "Despesa"} ${x.once ? "única" : "mensal"}${x.from ? " • a partir de " + invoiceLabel(x.from) : ""}${!x.once && x.until ? " até " + invoiceLabel(x.until) + ` (${monthsBetween(x.from, x.until)}x)` : !x.once ? " • sem fim" : ""}</span></div><span class="money">${money(x.amountCents)}</span><button class="small-btn btn-danger" data-fut-del="${x.id}">Remover</button></div>`,
+    extraLine = (x) => `<div class="fut-line extra"><div class="fut-name"><strong>${esc(x.name)}</strong><span class="row-meta">${x.type === "income" ? "Receita" : "Despesa"} ${x.once ? "única" : "mensal"}${x.from ? " • a partir de " + invoiceLabel(x.from) : ""}${!x.once && x.until ? " até " + invoiceLabel(x.until) + ` (${monthsBetween(x.from, x.until)}x)` : !x.once ? " • sem fim" : ""}</span></div><span class="money">${money(x.amountCents)}</span><button class="small-btn" data-fut-xedit="${x.id}">Editar</button><button class="small-btn btn-danger" data-fut-del="${x.id}">Remover</button></div>`,
     changed = Object.keys(futState.edits).length + Object.keys(futState.off).length + futState.extras.length + (c.on ? 1 : 0) + (futState.variable !== null ? 1 : 0) + (futState.newCard ? 1 : 0);
-  return `<div class="toolbar"><div class="section-sub">Mude valores, tire ou acrescente contas e veja o que sobra nos próximos ${futState.months} meses. <strong>Nada aqui altera seus lançamentos.</strong> Parte das suas receitas e contas fixas, das parcelas que você já tem no cartão e do FIES programado.</div><div class="actions"><label class="period-filter">Horizonte<select id="fut-months">${[6, 12, 24, 36].map((m) => `<option value="${m}" ${futState.months === m ? "selected" : ""}>${m} meses</option>`).join("")}</select></label><button class="btn btn-primary" id="fut-copy">Copiar simulação</button><button class="btn btn-quiet" id="fut-reset" ${changed ? "" : "disabled"}>Desfazer simulação</button></div></div>
+  return futSimsHTML() + `<div class="toolbar"><div class="section-sub">Mude valores, tire ou acrescente contas e veja o que sobra nos próximos ${futState.months} meses. <strong>Nada aqui altera seus lançamentos.</strong> Parte das suas receitas e contas fixas, das parcelas que você já tem no cartão e do FIES programado.</div><div class="actions"><label class="period-filter">Horizonte<select id="fut-months">${[6, 12, 24, 36].map((m) => `<option value="${m}" ${futState.months === m ? "selected" : ""}>${m} meses</option>`).join("")}</select></label><button class="btn btn-primary" id="fut-copy">Copiar simulação</button><button class="btn btn-quiet" id="fut-reset" ${changed ? "" : "disabled"}>Desfazer simulação</button></div></div>
 <div class="grid kpis">
 <div class="card kpi"><div class="kpi-label">Sobra média por mês: hoje</div><div class="kpi-value ${nowAvg < 0 ? "negative" : ""}">${money(nowAvg)}</div><div class="kpi-foot">sem nenhuma mudança</div></div>
 <div class="card kpi ${simAvg >= nowAvg ? "green" : "red"}"><div class="kpi-label">Sobra média: simulada</div><div class="kpi-value ${simAvg < 0 ? "negative" : "positive"}">${money(simAvg)}</div><div class="kpi-foot">${simAvg === nowAvg ? "igual a hoje" : (simAvg > nowAvg ? "+" : "−") + money(Math.abs(simAvg - nowAvg)) + " por mês"}</div><div class="kpi-accent"></div></div>
@@ -213,7 +229,7 @@ function futureHTML() {
 <p class="form-note">Regra de bolso usada por planejadores: o custo total do carro (parcela + seguro + combustível + manutenção) não deveria passar de uns 15% a 20% da renda líquida. É uma referência, não uma lei.</p></section></div>
 <section class="card" style="margin-top:16px"><div class="section-head"><div><h2>Mês a mês (simulado)</h2><div class="section-sub">Como ler cada linha:</div></div></div><div class="fut-legend">
 <div><strong>Receitas</strong> suas receitas fixas (salário, ajuda de custo) + o que você acrescentou.</div>
-<div><strong>Fixas</strong> contas que repetem todo mês: aluguel, prestação, luz, internet, seguros e assinaturas (também as do cartão). É a lista "Contas fixas" acima.</div>
+<div><strong>Fixas</strong> contas que repetem (aluguel, prestação, luz, internet, seguros, assinaturas, também as do cartão) + contas avulsas já lançadas para aquele mês (inclusive as adiadas) + o que você acrescentou.</div>
 <div><strong>Cartão</strong> o que já está nas faturas que vencem no mês (compras e parcelas). Se a fatura ainda recebe compras e o lançado é menor que o teto, conta o teto.</div>
 <div><strong>Além do teto</strong> o valor hipotético que você digitar acima do teto.</div>
 <div><strong>FIES</strong> parcela do mês + as atrasadas que você programou para aquele mês.</div>
@@ -225,9 +241,65 @@ function futureHTML() {
     .map((r, i) => `<tr><td><strong>${invoiceLabel(r.k)}</strong></td><td class="money positive">${money(r.inc)}</td><td class="money">${money(r.fixed)}</td><td class="money">${money(r.inst)}</td><td class="money">${r.newCard ? money(r.newCard) : "—"}</td><td class="money">${money(r.fies)}</td><td class="money">${money(r.variable)}</td><td class="money">${r.car ? money(r.car) + (r.carDown ? '<div class="row-meta">com entrada</div>' : "") : "—"}</td><td class="money ${r.free < 0 ? "negative" : "positive"}"><strong>${money(r.free)}</strong></td><td class="money ${r.freeNoCard < 0 ? "negative" : "positive"}">${money(r.freeNoCard)}</td><td class="money muted">${money(now.rows[i].free)}</td><td class="money ${r.bal < 0 ? "negative" : ""}"><strong>${money(r.bal)}</strong></td></tr>`)
     .join("")}</tbody></table></div></section>`;
 }
+// V2.6.7: simulação fica salva (settings "fut_current") e dá para guardar várias com nome ("fut_sims").
+let futLoaded = false, futEditing = null, futSaveTimer = null;
+function futLoad() {
+  if (futLoaded || !MEM.settings) return;
+  futLoaded = true;
+  const cur = MEM.settings.get("fut_current");
+  if (cur && cur.state) futApply(cur.state);
+}
+function futApply(st) {
+  const fresh = JSON.parse(JSON.stringify(st));
+  Object.assign(futState, fresh, { car: { ...futState.car, ...(fresh.car || {}) } });
+}
+function futPersist() {
+  clearTimeout(futSaveTimer);
+  futSaveTimer = setTimeout(() => put("settings", { id: "fut_current", state: JSON.parse(JSON.stringify(futState)) }).catch(() => {}), 600);
+}
+const futSims = () => (MEM.settings && MEM.settings.get("fut_sims")?.list) || [];
+function futSimsHTML() {
+  const list = futSims();
+  return `<section class="card fut-sims" style="margin-bottom:16px"><div class="section-head"><div><h2>Simulações salvas</h2><div class="section-sub">A simulação atual fica guardada sozinha. Salve com um nome para comparar cenários depois.</div></div></div><div class="fut-sims-row"><input id="fut-save-name" placeholder="Nome (ex.: Emprego novo + carro)" maxlength="60"><button class="btn btn-primary" id="fut-save">Salvar simulação</button>${list.length ? `<select id="fut-load">${list.map((s) => `<option value="${s.id}">${esc(s.name)} • ${fmtDate(s.at.slice(0, 10))}</option>`).join("")}</select><button class="btn btn-quiet" id="fut-open">Abrir</button><button class="small-btn btn-danger" id="fut-delsim">Apagar</button>` : ""}</div></section>`;
+}
 function bindFuture() {
   if (currentView !== "future") return;
-  const keep = (fn) => { const y = window.scrollY; fn(); render(); window.scrollTo(0, y); };
+  const keep = (fn) => { const y = window.scrollY; fn(); futPersist(); render(); window.scrollTo(0, y); };
+  const sv = document.querySelector("#fut-save");
+  if (sv) sv.onclick = async () => {
+    const name = document.querySelector("#fut-save-name").value.trim();
+    if (!name) { toast("Dê um nome para a simulação."); return; }
+    const list = futSims().filter((s) => s.name !== name);
+    list.unshift({ id: uuid(), name, at: new Date().toISOString(), state: JSON.parse(JSON.stringify(futState)) });
+    await put("settings", { id: "fut_sims", list: list.slice(0, 20) });
+    toast("Simulação salva.");
+    keep(() => {});
+  };
+  const op = document.querySelector("#fut-open");
+  if (op) op.onclick = () => { const s = futSims().find((x) => x.id === document.querySelector("#fut-load").value); if (s) { keep(() => futApply(s.state)); toast(`Aberta: ${s.name}`); } };
+  const ds = document.querySelector("#fut-delsim");
+  if (ds) ds.onclick = async () => {
+    const id = document.querySelector("#fut-load").value, s = futSims().find((x) => x.id === id);
+    if (!s || !confirm(`Apagar a simulação "${s.name}"?`)) return;
+    await put("settings", { id: "fut_sims", list: futSims().filter((x) => x.id !== id) });
+    keep(() => {});
+  };
+  document.querySelectorAll("[data-fut-xedit]").forEach((b) => (b.onclick = () => { futEditing = b.dataset.futXedit; render(); document.querySelector("#fut-x-name")?.scrollIntoView({ block: "center" }); }));
+  if (futEditing) {
+    const x = futState.extras.find((e) => e.id === futEditing);
+    if (!x) futEditing = null;
+    else {
+      const q = (s) => document.querySelector(s);
+      q("#fut-x-name").value = x.name; q("#fut-x-type").value = x.type; q("#fut-x-once").value = x.once ? "1" : "";
+      if (x.from) q("#fut-x-from").value = x.from;
+      q("#fut-x-until").value = x.until || ""; q("#fut-x-val").value = maskBRL(String(x.amountCents));
+      q("#fut-x-add").textContent = "Salvar alteração";
+      const cancel = document.createElement("button");
+      cancel.className = "btn btn-quiet"; cancel.id = "fut-x-cancel"; cancel.textContent = "Cancelar";
+      cancel.onclick = () => { futEditing = null; render(); };
+      q("#fut-x-add").after(cancel);
+    }
+  }
   document.querySelectorAll("[data-fut-edit]").forEach((el) => {
     el.oninput = () => (el.value = maskBRL(el.value));
     el.onchange = () => keep(() => (futState.edits[el.dataset.futEdit] = cents(el.value)));
@@ -248,7 +320,12 @@ function bindFuture() {
     if (!name || val <= 0) { alert("Preencha a descrição e o valor."); return; }
     const from = document.querySelector("#fut-x-from").value, until = document.querySelector("#fut-x-until").value || null, once = !!document.querySelector("#fut-x-once").value;
     if (until && until < from) { alert('O mês "Até" precisa ser igual ou depois do "De".'); return; }
-    keep(() => futState.extras.push({ id: uuid(), name, type: document.querySelector("#fut-x-type").value, once, from, until: once ? null : until, amountCents: val }));
+    const item = { id: futEditing || uuid(), name, type: document.querySelector("#fut-x-type").value, once, from, until: once ? null : until, amountCents: val };
+    keep(() => {
+      if (futEditing) futState.extras = futState.extras.map((x) => (x.id === futEditing ? item : x));
+      else futState.extras.push(item);
+      futEditing = null;
+    });
   };
   const on = document.querySelector("#fut-car-on");
   if (on) on.onchange = () => keep(() => (futState.car.on = on.checked));
