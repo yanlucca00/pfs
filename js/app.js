@@ -653,17 +653,66 @@ function animateNumbers(root) {
     requestAnimationFrame(step);
   });
 }
+function budgetMonthsHTML() {
+  if (!cards.length) return "";
+  const start = cards.map(currentInvoiceKey).sort()[0],
+    keys = Array.from({ length: 9 }, (_, i) => shiftMonth(start, i));
+  return `<section class="card" style="margin-bottom:16px"><details${budgetMonthsOpen ? " open" : ""} id="budget-months"><summary><strong>Teto por mês</strong> <span class="row-meta">opcional: um teto diferente para cada fatura (ex.: mais alto até abril, mais baixo depois)</span></summary>
+<p class="section-sub">Campo vazio = usa o teto padrão do cartão (${cards.map((c) => `${esc(c.name)} ${c.budgetCents ? money(c.budgetCents) : "sem teto"}`).join(" • ")}). O mês é o da fatura (vencimento). As previsões do app contam no mínimo esse teto.</p>
+<div class="table-wrap"><table class="budget-months"><thead><tr><th>Fatura</th>${cards.map((c) => `<th>${esc(c.name)}</th>`).join("")}<th>Total</th></tr></thead><tbody>${keys
+    .map((k) => `<tr><td><strong>${invoiceLabel(k)}</strong></td>${cards
+      .map((c) => {
+        const own = c.budgetByMonth && c.budgetByMonth[k] !== undefined && c.budgetByMonth[k] !== null,
+          inv = buildInvoice(c, k);
+        return `<td><input class="budget-input" data-bm="${c.id}|${k}" inputmode="numeric" value="${own ? maskBRL(String(c.budgetByMonth[k])) : ""}" placeholder="${c.budgetCents ? maskBRL(String(c.budgetCents)) : "0,00"}" style="width:100px"><div class="row-meta">já lançado ${money(inv.total)}</div></td>`;
+      })
+      .join("")}<td class="money"><strong>${money(cards.reduce((s, c) => s + cardBudget(c, k), 0))}</strong></td></tr>`)
+    .join("")}</tbody></table></div><div class="actions" style="margin-top:10px"><button class="btn btn-primary" id="save-budget-months">Salvar tetos por mês</button><button class="small-btn" id="clear-budget-months">Limpar (voltar ao padrão)</button></div></details></section>`;
+}
+let budgetMonthsOpen = false;
+function bindBudgetMonths() {
+  const d = document.querySelector("#budget-months");
+  if (!d) return;
+  d.ontoggle = () => (budgetMonthsOpen = d.open);
+  document.querySelectorAll("[data-bm]").forEach((el) => (el.oninput = () => (el.value = el.value ? maskBRL(el.value) : "")));
+  const save = async (clear) => {
+    const y = window.scrollY;
+    for (const c of cards) {
+      const map = clear ? {} : { ...(c.budgetByMonth || {}) };
+      if (!clear)
+        document.querySelectorAll(`[data-bm^="${c.id}|"]`).forEach((el) => {
+          const k = el.dataset.bm.split("|")[1];
+          if (el.value.trim() === "") delete map[k];
+          else map[k] = cents(el.value);
+        });
+      await put("cards", { ...c, budgetByMonth: map, updatedAt: new Date().toISOString() });
+    }
+    await refresh();
+    render();
+    window.scrollTo(0, y);
+    toast(clear ? "Tetos por mês apagados." : "Tetos por mês salvos.");
+  };
+  document.querySelector("#save-budget-months").onclick = () => save(false);
+  document.querySelector("#clear-budget-months").onclick = () => save(true);
+}
+// V2.6.5: teto por mês. budgetByMonth[AAAA-MM] (mês da fatura) vale mais que o teto padrão (budgetCents).
+function cardBudget(c, key) {
+  const m = c && c.budgetByMonth;
+  if (m && key && m[key] !== undefined && m[key] !== null) return m[key];
+  return (c && c.budgetCents) || 0;
+}
 // Alerta do teto: aparece em todas as abas quando a fatura aberta passa de 80% ou 100% do teto.
 function budgetAlertsHTML() {
   return cards
-    .filter((c) => c.budgetCents > 0)
+    .filter((c) => cardBudget(c, currentInvoiceKey(c)) > 0)
     .map((c) => {
       const inv = buildInvoice(c, currentInvoiceKey(c)),
-        pct = (inv.total / c.budgetCents) * 100;
+        bud = cardBudget(c, inv.key),
+        pct = (inv.total / bud) * 100;
       if (pct < 80) return "";
       const over = pct >= 100,
         days = Math.max(1, daysBetween(today(), inv.closing));
-      return `<div class="budget-alert ${over ? "over" : "warn"}"><strong>${over ? "Teto estourado" : "Atenção ao teto"}: ${esc(c.name)}</strong> — fatura aberta em ${money(inv.total)} de ${money(c.budgetCents)} (${pct.toFixed(0)}%). ${over ? `Passou ${money(inv.total - c.budgetCents)}.` : `Restam ${money(c.budgetCents - inv.total)} para ${days} dia(s) até fechar.`} <button class="small-btn" data-goto="invoices">Ver fatura</button></div>`;
+      return `<div class="budget-alert ${over ? "over" : "warn"}"><strong>${over ? "Teto estourado" : "Atenção ao teto"}: ${esc(c.name)}</strong> — fatura aberta em ${money(inv.total)} de ${money(bud)} (${pct.toFixed(0)}%). ${over ? `Passou ${money(inv.total - c.budgetCents)}.` : `Restam ${money(c.budgetCents - inv.total)} para ${days} dia(s) até fechar.`} <button class="small-btn" data-goto="invoices">Ver fatura</button></div>`;
     })
     .join("");
 }
@@ -684,7 +733,7 @@ function simulate(card, amountCents, n) {
       dates = invoiceDates(card, key);
     cumulative += add;
     const proj = projectedBalanceUntil(dayInMonth(key, 31)).total;
-    months.push({ key, before: inv.outstanding, add, after: inv.outstanding + add, budget: card.budgetCents || 0, due: dates.due, balanceBefore: proj, balanceAfter: proj - cumulative });
+    months.push({ key, before: inv.outstanding, add, after: inv.outstanding + add, budget: cardBudget(card, key), due: dates.due, balanceBefore: proj, balanceAfter: proj - cumulative });
   }
   const problems = [];
   if (amountCents > available) problems.push(`passa do limite disponível (${money(available)})`);
@@ -837,7 +886,7 @@ function toast(text) {
 // V2.3.2: caixa dos próximos meses = o que entra x o que já está comprometido (sem gastos do dia a dia ainda não lançados).
 // V2.6.3: fatura que ainda vai receber compras conta, no mínimo, o teto do cartão (previsão conservadora).
 function invoiceForecastCents(inv) {
-  const budget = inv.card.budgetCents || 0;
+  const budget = cardBudget(inv.card, inv.key);
   return budget && today() < inv.closing ? Math.max(inv.total, budget) : inv.total;
 }
 function monthCash(key) {
@@ -1666,7 +1715,7 @@ function invoicesHTML() {
         .filter((t) => t.generatedFromCard && (t.installmentNumber || 1) > 1)
         .reduce((s, t) => s + t.amountCents, 0),
       newSpend = inv.total - oldInstallments,
-      budget = c.budgetCents || 0,
+      budget = cardBudget(c, key),
       left = budget - inv.total,
       days = Math.max(1, daysBetween(now, inv.closing)),
       perDay = left > 0 ? Math.floor(left / days) : 0,
@@ -1703,7 +1752,7 @@ function invoicesHTML() {
       (r) => `<tr><td><strong>${esc(r.c.name)}</strong>${cardHasCycle(r.c) ? "" : '<div class="row-meta" style="color:#b82d2d">Sem fechamento/vencimento</div>'}</td><td>${invoiceLabel(r.key)}<div class="row-meta">vence ${fmtDate(r.inv.due)}</div></td><td>${fmtDate(r.inv.closing)}<div class="row-meta">${r.days} dia(s)</div></td><td class="money">${money(r.inv.total)}<div class="row-meta">${money(r.newSpend)} novas • ${money(r.oldInstallments)} parcelas antigas</div>${r.inv.paid ? `<div class="row-meta positive">Já abatido: ${money(r.inv.paid)} • falta ${money(r.inv.outstanding)}</div>` : ""}<div class="ratio-track" style="margin-top:6px"><span style="width:${r.pct}%;background:${r.color}"></span></div></td><td><input class="budget-input" data-money data-card-budget="${r.c.id}" value="${r.budget ? maskBRL(String(r.budget)) : ""}" placeholder="0,00" inputmode="numeric" style="width:110px"></td><td class="money ${r.budget ? (r.left >= 0 ? "positive" : "negative") : ""}">${r.budget ? money(r.left) : "—"}</td><td class="money"><strong>${r.budget ? money(r.perDay) : "—"}</strong></td><td><div class="actions"><button class="small-btn" data-save-budget="${r.c.id}">Salvar teto</button><button class="small-btn" data-pay-invoice="${r.c.id}|${r.key}">Abater valor</button></div></td></tr>`,
     )
     .join("")}</tbody></table></div></section>
-<div class="grid kpis">
+${budgetMonthsHTML()}<div class="grid kpis">
 <div class="card kpi"><div class="kpi-label">Faturas abertas (todos os cartões)</div><div class="kpi-value">${money(totOpen)}</div><div class="kpi-foot">Ainda recebendo compras</div><div class="kpi-accent"></div></div>
 <div class="card kpi ${closedOpenTotal ? "red" : "green"}"><div class="kpi-label">Fechadas a pagar / vencidas</div><div class="kpi-value ${closedOpenTotal ? "negative" : ""}">${money(closedOpenTotal)}</div><div class="kpi-foot">${closedOpen.length} fatura(s)</div><div class="kpi-accent"></div></div>
 <div class="card kpi yellow"><div class="kpi-label">Já comprometido nas próximas ${horizon} faturas</div><div class="kpi-value">${money(futureTotal)}</div><div class="kpi-foot">Parcelas que você já deve, sem nenhuma compra nova</div><div class="kpi-accent"></div></div>
@@ -2036,7 +2085,7 @@ function analysisSummary() {
   L.push("", "## Cartões");
   for (const c of cards) {
     const open = buildInvoice(c, currentInvoiceKey(c));
-    L.push(`- ${c.name}: limite ${m(c.limitCents || 0)} • utilizado ${m(cardUsedCents(c.id))} • fatura aberta ${invoiceLabel(open.key)} ${m(open.total)} (abatido ${m(open.paid)}) • teto ${c.budgetCents ? m(c.budgetCents) : "sem teto"} • fecha ${fmtDate(open.closing)}`);
+    L.push(`- ${c.name}: limite ${m(c.limitCents || 0)} • utilizado ${m(cardUsedCents(c.id))} • fatura aberta ${invoiceLabel(open.key)} ${m(open.total)} (abatido ${m(open.paid)}) • teto ${cardBudget(c, open.key) ? m(cardBudget(c, open.key)) : "sem teto"}${c.budgetByMonth && Object.keys(c.budgetByMonth).length ? " • teto por mês: " + Object.entries(c.budgetByMonth).sort().map(([k, v]) => `${invoiceLabel(k)} ${m(v)}`).join(", ") : ""} • fecha ${fmtDate(open.closing)}`);
     for (const k of [1, 2, 3].map((i) => shiftMonth(open.key, i))) {
       const inv = buildInvoice(c, k);
       if (inv.total) L.push(`  - fatura ${invoiceLabel(k)} já comprometida: ${m(inv.total)}`);
@@ -2096,6 +2145,7 @@ function backupHTML() {
   return `<section class="card" style="margin-bottom:16px"><h2>Resumo para análise</h2><p class="section-sub">Seus dados ficam criptografados e ninguém consegue lê-los no servidor, nem o Claude. Para pedir uma análise, copie este resumo e cole na conversa. Ele leva saldos, faturas, totais por categoria, maiores despesas do mês, FIES e metas. Não leva senhas, números de cartão nem a lista completa de lançamentos. Leia antes de colar.</p><div class="actions"><button class="btn btn-primary" id="copy-summary">Copiar resumo</button><button class="btn btn-quiet" id="show-summary">Ver o texto</button></div><textarea id="summary-text" class="hidden" readonly style="width:100%;height:260px;margin-top:12px;font:12px/1.5 monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--white);color:var(--ink)"></textarea></section><div class="grid two-col"><section class="card"><h2>Exportar backup</h2><p class="section-sub">Gera um arquivo JSON com todos os seus dados (sem criptografia). É o seu seguro se esquecer a senha do cofre: guarde em local seguro, fora do OneDrive da empresa. Para trazer os dados do PFS antigo, exporte lá e use Restaurar aqui.</p><button class="btn btn-primary" id="export-backup">⇩ Exportar backup JSON</button></section><section class="card"><h2>Restaurar backup</h2><p class="section-sub">A restauração substitui os registros atuais. Faça um backup antes de continuar.</p><input type="file" id="import-file" accept=".json,application/json"><button class="btn btn-danger" id="import-backup" style="margin-top:12px">Restaurar backup</button></section></div><div class="notice" style="margin-top:16px">Seus dados ficam criptografados na nuvem e no aparelho. Exporte um backup de vez em quando: se você esquecer a senha do cofre, só ele recupera os dados.</div>`;
 }
 function bindView() {
+  bindBudgetMonths();
   if (currentView === "casa") bindCasa();
   document.querySelectorAll("[data-edit-account]").forEach(
     (b) =>
@@ -2635,7 +2685,9 @@ function bindView() {
         const c = cards.find((x) => x.id === b.dataset.saveBudget),
           input = document.querySelector(`[data-card-budget="${b.dataset.saveBudget}"]`);
         if (!c || !input) return;
-        c.budgetCents = cents(input.value);
+        const k = currentInvoiceKey(c);
+        if (c.budgetByMonth && c.budgetByMonth[k] !== undefined) c.budgetByMonth = { ...c.budgetByMonth, [k]: cents(input.value) };
+        else c.budgetCents = cents(input.value);
         c.updatedAt = new Date().toISOString();
         await put("cards", c);
         await refresh();
@@ -3254,6 +3306,7 @@ async function saveCard(e) {
     closingDay: Number(f.get("closingDay")),
     dueDay: Number(f.get("dueDay")),
     budgetCents: old?.budgetCents || 0,
+    budgetByMonth: old?.budgetByMonth || {},
     usedOffsetCents: old?.usedOffsetCents || 0,
     calibratedAt: old?.calibratedAt || null,
     calAt: old?.calAt || null,
