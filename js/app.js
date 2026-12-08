@@ -2021,7 +2021,7 @@ function categoriesHTML() {
 // V2.3: resumo em texto para colar na conversa com o Claude (o servidor não consegue ler o cofre).
 function analysisSummary() {
   const cur = monthKey(today()),
-    months = [shiftMonth(cur, -2), shiftMonth(cur, -1), cur, shiftMonth(cur, 1)],
+    months = [shiftMonth(cur, -1), cur, shiftMonth(cur, 1)].filter((k) => k >= cur || monthTransactions(k).length),
     m = (c) => money(c).replace(/\u00a0/g, " "),
     L = [];
   L.push(`# Resumo PFS • gerado em ${fmtDate(today())}`);
@@ -2055,6 +2055,15 @@ function analysisSummary() {
       const top = [...exp].sort((a, b) => b.amountCents - a.amountCents).slice(0, 10);
       if (top.length) L.push("- Maiores despesas: " + top.map((t) => `${t.description} ${m(t.amountCents)}`).join("; "));
     }
+  }
+  // V2.6.2: caixa dos próximos 12 meses (o que entra x o que vence: contas, faturas pelo vencimento e FIES programado).
+  L.push("", "## Caixa mês a mês (próximos 12 meses)");
+  L.push("- Entra = receitas lançadas. Sai = contas que vencem + faturas que vencem + FIES do mês e programado. Compras novas no cartão que ainda não existem NÃO estão incluídas.");
+  let acc = 0;
+  for (let i = 0; i < 12; i++) {
+    const c = monthCash(shiftMonth(cur, i));
+    acc += c.free;
+    L.push(`- ${invoiceLabel(c.key)}: entra ${m(c.income)} • sai ${m(c.out)} (contas ${m(c.accounts)}, faturas ${m(c.invoices)}, FIES ${m(c.fies)}) • sobra ${m(c.free)} • sobras somadas desde ${monthName(cur)}: ${m(acc)}`);
   }
   const pendingNow = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card" && t.status !== "paid" && (t.postponedTo || monthKey(t.dueDate)) <= cur);
   if (pendingNow.length) {
