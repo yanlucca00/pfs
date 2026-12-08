@@ -91,7 +91,7 @@ function futBase() {
     const inst = transactions.filter((x) => x.recurrenceId === b.id && (x.competence || "") <= shiftMonth(cur, 1)).sort((a, c) => (c.competence || "").localeCompare(a.competence || ""))[0];
     return inst ? inst.amountCents : b.amountCents;
   };
-  const items = live.map((t) => ({ id: t.id, name: t.description, type: t.type, amountCents: latest(t), card: t.paymentMethod === "card", end: t.recurrenceEnd ? monthKey(t.recurrenceEnd) : null }));
+  const items = live.map((t) => ({ id: t.id, name: t.description, type: t.type, amountCents: latest(t), card: t.paymentMethod === "card", end: t.recurrenceEnd ? monthKey(t.recurrenceEnd) : null, every: Math.max(1, Number(t.recurEvery) || 1), start: monthKey(t.dueDate && t.paymentMethod !== "card" ? t.dueDate : t.entryDate || t.dueDate) }));
   // média de gastos variáveis (não fixos, sem parcelas antigas e sem FIES) dos últimos 3 meses
   const fiesCat = categories.find((c) => c.type === "expense" && c.name.toLocaleLowerCase("pt-BR") === "fies")?.id;
   // Dia a dia = gastos NÃO fixos pagos por conta (débito/pix/dinheiro), sem FIES.
@@ -143,6 +143,7 @@ function futProject(simulated) {
     let inc = 0, fixed = 0;
     for (const it of base.items) {
       if (it.end && k > it.end) continue;
+      if (it.every > 1 && (k < it.start || (monthsBetween(it.start, k) - 1) % it.every !== 0)) continue;
       if (simulated && futState.off[it.id]) continue;
       const v = simulated && futState.edits[it.id] !== undefined ? futState.edits[it.id] : it.amountCents;
       if (it.type === "income") inc += v; else fixed += v;
@@ -174,7 +175,7 @@ function futureHTML() {
     monthOpts = Array.from({ length: 24 }, (_, i) => shiftMonth(cur, i + 1)),
     line = (it) => {
       const off = !!futState.off[it.id], val = futState.edits[it.id];
-      return `<div class="fut-line${off ? " off" : ""}"><div class="fut-name"><strong>${esc(it.name)}</strong><span class="row-meta">${it.card ? "Cartão • " : ""}hoje ${money(it.amountCents)}${it.end ? " • até " + invoiceLabel(it.end) : ""}</span></div><input class="fut-val" data-fut-edit="${it.id}" inputmode="numeric" value="${maskBRL(String(val !== undefined ? val : it.amountCents))}" ${off ? "disabled" : ""} aria-label="Valor simulado de ${esc(it.name)}"><button class="small-btn" data-fut-off="${it.id}">${off ? "Voltar" : "Tirar"}</button></div>`;
+      return `<div class="fut-line${off ? " off" : ""}"><div class="fut-name"><strong>${esc(it.name)}</strong><span class="row-meta">${it.card ? "Cartão • " : ""}${it.every > 1 ? RECUR_NAMES[it.every] + " • " : ""}hoje ${money(it.amountCents)}${it.end ? " • até " + invoiceLabel(it.end) : ""}</span></div><input class="fut-val" data-fut-edit="${it.id}" inputmode="numeric" value="${maskBRL(String(val !== undefined ? val : it.amountCents))}" ${off ? "disabled" : ""} aria-label="Valor simulado de ${esc(it.name)}"><button class="small-btn" data-fut-off="${it.id}">${off ? "Voltar" : "Tirar"}</button></div>`;
     },
     incs = base.items.filter((i) => i.type === "income"),
     exps = base.items.filter((i) => i.type === "expense").sort((a, b) => b.amountCents - a.amountCents),

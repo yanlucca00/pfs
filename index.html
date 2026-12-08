@@ -44,7 +44,7 @@
       </header>
       <div id="budget-alerts" class="view"></div>
       <section id="view" class="view"></section>
-      <footer class="footer">PFS V2.5.2 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
+      <footer class="footer">PFS V2.6.0 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
     </main>
   </div>
   <dialog id="transaction-dialog" class="modal">
@@ -62,6 +62,7 @@
         <label id="installments-field" class="hidden">Parcelas<input name="installments" type="number" min="1" max="48" value="1"></label>
         <label id="tx-date-label">Data do lançamento<input name="dueDate" id="tx-date" type="date" required></label>
         <label id="recurring-field" class="wide check-label"><input name="recurring" id="tx-recurring" type="checkbox"><span id="recurring-text">Conta fixa: repetir todo mês</span></label>
+        <label id="recurring-every-field" class="hidden">Periodicidade<select name="recurEvery" id="tx-recur-every"><option value="1">Mensal (todo mês)</option><option value="2">Bimestral (a cada 2 meses)</option><option value="3">Trimestral (a cada 3 meses)</option><option value="6">Semestral (a cada 6 meses)</option><option value="12">Anual (1 vez por ano)</option></select></label>
         <label id="recurring-until-field" class="hidden">Repetir até (opcional)<input name="recurringUntil" id="tx-recurring-until" type="date"></label>
         <p id="recurring-instance-note" class="form-note wide hidden">Este mês faz parte de uma conta fixa. Alterações aqui valem só para este mês; para mudar todos os meses, edite o lançamento original.</p>
       </div>
