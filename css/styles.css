@@ -279,3 +279,8 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
 .casa-cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 16px;margin-top:8px}
 .casa-cats label{display:flex;align-items:center;gap:8px;font-size:13px}
 details summary{cursor:pointer}
+
+.fies-sel.unset{background:var(--yellow-soft);border-color:#e9c83a;color:#7a5d00;font-weight:600}
+.fies-sel.set{background:var(--green-soft);border-color:var(--green);color:#2f6b23;font-weight:600}
+.fies-sel.late{background:var(--red-soft);border-color:var(--red);color:#b82d2d;font-weight:600}
+:root[data-theme="dark"] .fies-sel.unset{color:#ffe68a}:root[data-theme="dark"] .fies-sel.set{color:#b6e3a8}:root[data-theme="dark"] .fies-sel.late{color:#ff9a9a}
