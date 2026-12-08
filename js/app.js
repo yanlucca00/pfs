@@ -835,13 +835,18 @@ function toast(text) {
 
 // ---- Gráfico dos próximos 12 meses (saldo previsto e faturas)
 // V2.3.2: caixa dos próximos meses = o que entra x o que já está comprometido (sem gastos do dia a dia ainda não lançados).
+// V2.6.3: fatura que ainda vai receber compras conta, no mínimo, o teto do cartão (previsão conservadora).
+function invoiceForecastCents(inv) {
+  const budget = inv.card.budgetCents || 0;
+  return budget && today() < inv.closing ? Math.max(inv.total, budget) : inv.total;
+}
 function monthCash(key) {
   const cur = monthKey(today()),
     unpaidMonth = (t) => { const m = t.postponedTo || shiftMonth(monthKey(t.dueDate), 1); return m < cur ? cur : m; },
     inMonth = (t) => (t.status === "unpaid" ? unpaidMonth(t) === key : monthKey(t.dueDate || "") === key),
     income = transactions.filter((t) => t.type === "income" && monthKey(t.dueDate || t.entryDate || "") === key).reduce((s, t) => s + t.amountCents, 0),
     accountsV = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card" && inMonth(t)).reduce((s, t) => s + t.amountCents, 0),
-    invoices = allInvoices().filter((inv) => monthKey(inv.due) === key).reduce((s, inv) => s + inv.total, 0),
+    invoices = cards.reduce((s, c) => s + invoiceForecastCents(buildInvoice(c, key)), 0),
     fiesV = fies.filter((x) => !fiesIsPaid(x) && (x.payMonth || !fiesIsLate(x)) && fiesMonth(x) === key).reduce((s, x) => s + fiesAmount(x) - fiesInstallmentPaidCents(x), 0),
     out = accountsV + invoices + fiesV;
   return { key, income, accounts: accountsV, invoices, fies: fiesV, out, free: income - out };
@@ -2058,7 +2063,7 @@ function analysisSummary() {
   }
   // V2.6.2: caixa dos próximos 12 meses (o que entra x o que vence: contas, faturas pelo vencimento e FIES programado).
   L.push("", "## Caixa mês a mês (próximos 12 meses)");
-  L.push("- Entra = receitas lançadas. Sai = contas que vencem + faturas que vencem + FIES do mês e programado. Compras novas no cartão que ainda não existem NÃO estão incluídas.");
+  L.push("- Entra = receitas lançadas. Sai = contas que vencem + faturas que vencem + FIES do mês e programado. Fatura ainda aberta conta no mínimo o teto do cartão.");
   let acc = 0;
   for (let i = 0; i < 12; i++) {
     const c = monthCash(shiftMonth(cur, i));
