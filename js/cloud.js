@@ -391,6 +391,7 @@
   async function signOut() {
     if (cloud.dirty && !confirm("Há alterações ainda não enviadas. Sair mesmo assim? Elas ficam salvas criptografadas neste aparelho.")) return;
     if (cloud.user) await cacheDel("keys", cloud.user.id);
+    if (window.casaForget) await window.casaForget();
     await sb.auth.signOut();
     location.reload();
   }
@@ -430,6 +431,25 @@
       vaultScreen();
     } else loginScreen();
   })();
+
+  // V2.5: acesso para a Casa compartilhada (js/casa.js). A casa tem a própria senha e chave.
+  window.pfsShared = {
+    sb,
+    user: () => cloud.user,
+    newSalt: () => b64(crypto.getRandomValues(new Uint8Array(16))),
+    deriveKey,
+    async encrypt(key, obj) {
+      let bytes = enc.encode(JSON.stringify(obj)), fmt = "raw1";
+      if (canGzip) { bytes = await streamBytes(bytes, CompressionStream, "gzip"); fmt = "gz1"; }
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes);
+      return { iv: b64(iv), data: b64(ct), fmt };
+    },
+    decrypt: (row, key) => decryptObj(row, key),
+    keyGet: (id) => cacheGet("keys", "casa:" + id),
+    keySet: (id, key) => cacheSet("keys", "casa:" + id, key),
+    keyDel: (id) => cacheDel("keys", "casa:" + id),
+  };
 
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js").catch(() => {});
 })();

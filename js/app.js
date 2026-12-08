@@ -524,6 +524,7 @@ const pageTitles = {
   invoices: "Fatura",
   simulator: "Posso comprar?",
   future: "Simulador de futuro",
+  casa: "Casa",
   budget: "Orçamento",
   goals: "Metas financeiras",
   fies: "Quitação FIES",
@@ -601,6 +602,7 @@ function render() {
   else if (currentView === "backup") root.innerHTML = backupHTML();
   else if (currentView === "simulator") root.innerHTML = simulatorHTML();
   else if (currentView === "future") root.innerHTML = futureHTML();
+  else if (currentView === "casa") root.innerHTML = casaHTML();
   const alerts = document.querySelector("#budget-alerts");
   if (alerts) alerts.innerHTML = budgetAlertsHTML();
   labelTables(root);
@@ -1365,12 +1367,25 @@ function spendingHTML() {
 }
 let transactionsSort = "value-asc";
 let txCategoryFilter = "all";
+let invoiceSort = "date-asc";
+function sortInvoiceItems(items) {
+  const by = {
+    "date-asc": (a, b) => (a.entryDate || "").localeCompare(b.entryDate || ""),
+    "date-desc": (a, b) => (b.entryDate || "").localeCompare(a.entryDate || ""),
+    "value-desc": (a, b) => b.amountCents - a.amountCents,
+    "value-asc": (a, b) => a.amountCents - b.amountCents,
+    "name-asc": (a, b) => (a.description || "").localeCompare(b.description || "", "pt-BR", { sensitivity: "base" }),
+    "cat-asc": (a, b) => categoryName(a.categoryId).localeCompare(categoryName(b.categoryId), "pt-BR") || b.amountCents - a.amountCents,
+    unchecked: (a, b) => (a.checked ? 1 : 0) - (b.checked ? 1 : 0) || (a.entryDate || "").localeCompare(b.entryDate || ""),
+  };
+  return [...items].sort(by[invoiceSort] || by["date-asc"]);
+}
 function txRowHTML(t) {
   return `<tr><td>${fmtDate(t.paymentMethod === "card" ? t.entryDate : t.dueDate || t.entryDate)}</td><td><strong>${esc(t.description)}</strong>${isFixed(t) ? `<span class="badge fixed">Fixa${t.recurrenceId ? " • " + fmtDate(t.dueDate).slice(3) : ""}</span>` : ""}</td><td>${typeLabel(t.type)}</td><td${canInlineEdit(t) ? ` class="inline-edit" data-inline-cat="${t.id}" title="Clique para trocar a categoria"` : ""}>${esc(categoryName(t.categoryId))}</td><td>${t.paymentMethod === "card" ? "Cartão" : isCardPayment(t) ? "Conta → " + esc(cards.find((c) => c.id === t.cardId)?.name || "cartão") : "Conta"}</td><td class="money${canInlineEdit(t) ? " inline-edit" : ""}"${canInlineEdit(t) ? ` data-inline-amount="${t.id}" title="Clique para corrigir o valor"` : ""}>${money(t.amountCents)}</td><td>${t.paymentMethod === "card" && t.installments > 1 && !t.generatedFromCard ? (transactions.filter((x) => x.parentId === t.id).length && transactions.filter((x) => x.parentId === t.id).every((x) => x.status === "paid") ? '<span class="badge green">Parcelas pagas</span>' : '<span class="badge gray">Parcelado</span>') : isCardPayment(t) ? `<span class="badge green">Fatura ${esc(invoiceLabel(t.invoiceKey))}</span>` : isForecast(t) ? `<span class="badge gray">Previsão</span> <button class="small-btn" data-post-tx="${t.id}">Lançar na fatura</button>` : t.paymentMethod === "card" ? (t.status === "paid" ? '<span class="badge green">Fatura paga</span>' : cardItemBadge(t)) : statusBadge(t.status, t)}</td><td><div class="actions">${!isCardPayment(t) && t.paymentMethod !== "card" && t.status !== "paid" ? `<button class="small-btn" data-pay-tx="${t.id}">${t.type === "income" ? "Recebi" : "Paguei"}</button>${t.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${t.id}" data-from-month="${t.postponedTo || monthKey(t.dueDate)}" title="Joga para o mês seguinte, marcada como atrasada">Adiar</button>` : ""}` : ""}${(t.recurring && !t.recurrenceId) || (t.recurrenceId && transactions.find((x) => x.id === t.recurrenceId)?.recurring) ? `<button class="small-btn" data-stop-series="${t.recurrenceId || t.id}" title="Deixa de repetir nos próximos meses">Parar de repetir</button>` : ""}${isCardPayment(t) ? "" : `<button class="small-btn" data-edit-tx="${t.parentId || t.id}"${t.parentId ? ' title="Edita a compra parcelada inteira"' : ""}>Editar</button>`}<button class="small-btn btn-danger" data-delete-tx="${t.parentId || t.id}"${t.parentId ? ' title="Remove a compra parcelada inteira"' : ""}>Remover</button></div></td></tr>`;
 }
 const txFilters = {
-  account: { status: "all", month: "all", year: "all" },
-  card: { status: "all", month: "all", year: "all", card: "all" },
+  account: { status: "all", month: "all", year: "all", cat: "all" },
+  card: { status: "all", month: "all", year: "all", card: "all", cat: "all" },
 };
 function cardItemStatus(t) {
   if (isCardPayment(t)) return "paid";
@@ -1400,6 +1415,7 @@ function applyTxFilter(items, kind) {
   return items.filter((t) => {
     const period = txPeriod(t, kind) || "";
     if (f.card && f.card !== "all" && t.cardId !== f.card) return false;
+    if (f.cat && f.cat !== "all" && t.categoryId !== f.cat) return false;
     if (f.status !== "all" && statusOf(t) !== f.status) return false;
     if (f.year !== "all" && period.slice(0, 4) !== f.year) return false;
     if (f.month !== "all" && period.slice(5, 7) !== f.month) return false;
@@ -1415,7 +1431,9 @@ function txFilterBar(kind, items) {
         ? [["all", "Todas"], ["paid", "Pago (fatura paga)"], ["pending", "Em aberto"], ["overdue", "Atrasado (fatura vencida)"]]
         : [["all", "Todas"], ["paid", "Pago"], ["pending", "Em aberto (no prazo)"], ["overdue", "Atrasada / não paga"]];
   const cardSel = kind === "card" ? `<label>Cartão<select data-txf="card|card"><option value="all">Todos</option>${cards.map((c) => `<option value="${c.id}" ${f.card === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : "";
-  return `<div class="dashboard-filter-grid tx-filters${kind === "card" ? " five" : ""}">${cardSel}<label>Situação<select data-txf="${kind}|status">${statuses.map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label>${monthLabel}<select data-txf="${kind}|month"><option value="all">Todos</option>${Array.from({ length: 12 }, (_, i) => pad2(i + 1)).map((m) => `<option value="${m}" ${f.month === m ? "selected" : ""}>${new Date(2020, Number(m) - 1, 1).toLocaleDateString("pt-BR", { month: "long" })}</option>`).join("")}</select></label><label>Ano<select data-txf="${kind}|year"><option value="all">Todos</option>${years.map((y) => `<option value="${y}" ${f.year === y ? "selected" : ""}>${y}</option>`).join("")}</select></label><label>&nbsp;<button class="small-btn" data-txf-clear="${kind}" ${f.status === "all" && f.month === "all" && f.year === "all" && (!f.card || f.card === "all") ? "disabled" : ""}>Limpar filtros</button></label></div>`;
+  const usedCats = new Set(items.map((t) => t.categoryId)),
+    catSel = `<label>Categoria<select data-txf="${kind}|cat"><option value="all">Todas</option>${categories.filter((c) => usedCats.has(c.id) || c.id === f.cat).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")).map((c) => `<option value="${c.id}" ${f.cat === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>`;
+  return `<div class="dashboard-filter-grid tx-filters${kind === "card" ? " six" : " five"}">${cardSel}${catSel}<label>Situação<select data-txf="${kind}|status">${statuses.map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label>${monthLabel}<select data-txf="${kind}|month"><option value="all">Todos</option>${Array.from({ length: 12 }, (_, i) => pad2(i + 1)).map((m) => `<option value="${m}" ${f.month === m ? "selected" : ""}>${new Date(2020, Number(m) - 1, 1).toLocaleDateString("pt-BR", { month: "long" })}</option>`).join("")}</select></label><label>Ano<select data-txf="${kind}|year"><option value="all">Todos</option>${years.map((y) => `<option value="${y}" ${f.year === y ? "selected" : ""}>${y}</option>`).join("")}</select></label><label>&nbsp;<button class="small-btn" data-txf-clear="${kind}" ${f.status === "all" && f.month === "all" && f.year === "all" && (!f.card || f.card === "all") && (!f.cat || f.cat === "all") ? "disabled" : ""}>Limpar filtros</button></label></div>`;
 }
 // V1.5.2: quanto do total de despesas do mês é cartão de crédito.
 function cardShareHTML(key, rows, totals, total) {
@@ -1495,7 +1513,7 @@ function transactionsHTML() {
       },
     ],
     head = '<thead><tr><th>Data</th><th>Descrição</th><th>Tipo</th><th>Categoria</th><th>Meio</th><th>Valor</th><th>Situação</th><th></th></tr></thead>';
-  return `<div class="toolbar"><div><div class="section-sub">Sem filtro de mês, contas fixas mostram até o mês atual. Escolha um mês para ver os meses seguintes.</div></div><div class="actions"><label class="period-filter">Ordenar por<select id="tx-sort"><option value="value-asc" ${transactionsSort === "value-asc" ? "selected" : ""}>Valor (menor → maior)</option><option value="value-desc" ${transactionsSort === "value-desc" ? "selected" : ""}>Valor (maior → menor)</option><option value="date-desc" ${transactionsSort === "date-desc" ? "selected" : ""}>Data (mais recente)</option><option value="date-asc" ${transactionsSort === "date-asc" ? "selected" : ""}>Data (mais antiga)</option><option value="name-asc" ${transactionsSort === "name-asc" ? "selected" : ""}>Nome (A → Z)</option><option value="name-desc" ${transactionsSort === "name-desc" ? "selected" : ""}>Nome (Z → A)</option><option value="cat-asc" ${transactionsSort === "cat-asc" ? "selected" : ""}>Categoria (A → Z)</option></select></label><label class="period-filter">Categoria<select id="tx-cat"><option value="all">Todas</option>${categories.map((c) => `<option value="${c.id}" ${c.id === txCategoryFilter ? "selected" : ""}>${esc(c.name)}${c.type === "income" ? " (receita)" : ""}</option>`).join("")}</select></label><button class="btn btn-primary" data-open="transaction-dialog">＋ Novo lançamento</button></div></div>${groups
+  return `<div class="toolbar"><div><div class="section-sub">Sem filtro de mês, contas fixas mostram até o mês atual. Escolha um mês para ver os meses seguintes.</div></div><div class="actions"><label class="period-filter">Ordenar por<select id="tx-sort"><option value="value-asc" ${transactionsSort === "value-asc" ? "selected" : ""}>Valor (menor → maior)</option><option value="value-desc" ${transactionsSort === "value-desc" ? "selected" : ""}>Valor (maior → menor)</option><option value="date-desc" ${transactionsSort === "date-desc" ? "selected" : ""}>Data (mais recente)</option><option value="date-asc" ${transactionsSort === "date-asc" ? "selected" : ""}>Data (mais antiga)</option><option value="name-asc" ${transactionsSort === "name-asc" ? "selected" : ""}>Nome (A → Z)</option><option value="name-desc" ${transactionsSort === "name-desc" ? "selected" : ""}>Nome (Z → A)</option><option value="cat-asc" ${transactionsSort === "cat-asc" ? "selected" : ""}>Categoria (A → Z)</option></select></label><button class="btn btn-primary" data-open="transaction-dialog">＋ Novo lançamento</button></div></div>${groups
     .map(
       (g) => `<section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>${g.title}</h2><div class="section-sub">${g.sub}</div></div><span class="badge gray">${g.items.length} • ${money(g.items.filter((t) => !isForecast(t) && !isCardPayment(t)).reduce((s, t) => s + t.amountCents, 0))}</span></div>${g.kind ? txFilterBar(g.kind, g.all) : ""}<div class="table-wrap"><table>${head}<tbody>${[...g.items].sort(sortFn).map(txRowHTML).join("") || '<tr><td colspan="8" class="empty">Nenhum lançamento com esses filtros.</td></tr>'}</tbody></table></div></section>`,
     )
@@ -1675,7 +1693,7 @@ function invoicesHTML() {
       (f) => `<div class="stat-line"><span style="min-width:150px">${esc(f.label)}</span><div class="ratio-track" style="flex:1;margin:0 14px"><span style="width:${(f.value / futureMax) * 100}%;background:#566575"></span></div><strong class="money">${money(f.value)}</strong></div>`,
     )
     .join("")}</div></section>
-<div class="grid two-col"><section class="card"><div class="section-head"><div><h2>Faturas</h2><div class="section-sub">Clique em uma fatura para ver as compras</div></div><label class="period-filter">Cartão<select id="invoice-card">${cards.map((c) => `<option value="${c.id}" ${c.id === card.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div>
+<div class="grid two-col inv-grid"><section class="card"><div class="section-head"><div><h2>Faturas</h2><div class="section-sub">Clique em uma fatura para ver as compras</div></div><label class="period-filter">Cartão<select id="invoice-card">${cards.map((c) => `<option value="${c.id}" ${c.id === card.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div>
 <div class="table-wrap"><table><thead><tr><th>Fatura</th><th>Fecha</th><th>Vence</th><th>Total</th><th>Em aberto</th><th>Situação</th></tr></thead><tbody>${timeline
     .map(
       (inv) => `<tr class="invoice-row${inv.key === sel.key ? " selected" : ""}" data-invoice-key="${inv.key}" style="cursor:pointer${inv.key === sel.key ? ";background:#eef1f5" : ""}"><td><strong>${invoiceLabel(inv.key)}</strong>${inv.key === openKey ? '<div class="row-meta">atual</div>' : ""}</td><td>${fmtDate(inv.closing)}</td><td>${fmtDate(inv.due)}</td><td class="money">${money(inv.total)}</td><td class="money">${money(inv.outstanding)}</td><td>${invoiceBadge(inv.status)}</td></tr>`,
@@ -1687,10 +1705,10 @@ ${sel.outstanding > 0 ? `<div style="margin:12px 0"><button class="btn btn-prima
 ${(() => {
     const checked = sel.items.filter((t) => t.checked),
       checkedSum = checked.reduce((s, t) => s + t.amountCents, 0);
-    return `<div class="toolbar" style="margin:12px 0 6px"><div class="section-sub"><strong>Conferência:</strong> ${checked.length} de ${sel.items.length} itens • ${money(checkedSum)} de ${money(sel.total)}${sel.items.length && checked.length === sel.items.length ? ' <span class="badge green">Tudo conferido</span>' : ""}</div><button class="small-btn" data-uncheck-all="${card.id}|${sel.key}" ${checked.length ? "" : "disabled"}>Desmarcar todos</button></div>`;
+    return `<div class="toolbar" style="margin:12px 0 6px"><div class="section-sub"><strong>Conferência:</strong> ${checked.length} de ${sel.items.length} itens • ${money(checkedSum)} de ${money(sel.total)}${sel.items.length && checked.length === sel.items.length ? ' <span class="badge green">Tudo conferido</span>' : ""}</div><label class="period-filter inv-sort">Ordenar<select id="inv-sort">${[["date-asc", "Data (mais antiga)"], ["date-desc", "Data (mais recente)"], ["value-desc", "Valor (maior → menor)"], ["value-asc", "Valor (menor → maior)"], ["name-asc", "Nome (A → Z)"], ["cat-asc", "Categoria (A → Z)"], ["unchecked", "Não conferidos primeiro"]].map(([v, l]) => `<option value="${v}" ${invoiceSort === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><button class="small-btn" data-uncheck-all="${card.id}|${sel.key}" ${checked.length ? "" : "disabled"}>Desmarcar todos</button></div>`;
   })()}
-<div class="table-wrap"><table><thead><tr><th style="width:40px">Ok</th><th>Data</th><th>Compra</th><th>Categoria</th><th>Valor</th><th></th></tr></thead><tbody>${
-    sel.items
+<div class="table-wrap"><table class="inv-table"><thead><tr><th style="width:40px">Ok</th><th>Data</th><th>Compra</th><th>Categoria</th><th>Valor</th><th></th></tr></thead><tbody>${
+    sortInvoiceItems(sel.items)
       .map(
         (t) => `<tr${t.checked ? ' style="background:#f1f8ee"' : ""}><td><input type="checkbox" class="check-tx" data-check-tx="${t.id}" ${t.checked ? "checked" : ""} aria-label="Conferido: ${esc(t.description)}"></td><td>${fmtDate(t.entryDate)}</td><td><strong>${esc(t.description)}</strong>${t.postedToInvoice ? ' <span class="badge fixed">Assinatura lançada</span>' : ""}</td><td>${esc(categoryName(t.categoryId))}</td><td class="money">${money(t.amountCents)}</td><td>${t.postedToInvoice && t.status !== "paid" ? `<button class="small-btn" data-unpost-tx="${t.id}">Voltar a previsão</button>` : ""}</td></tr>`,
       )
@@ -2047,6 +2065,7 @@ function backupHTML() {
   return `<section class="card" style="margin-bottom:16px"><h2>Resumo para análise</h2><p class="section-sub">Seus dados ficam criptografados e ninguém consegue lê-los no servidor, nem o Claude. Para pedir uma análise, copie este resumo e cole na conversa. Ele leva saldos, faturas, totais por categoria, maiores despesas do mês, FIES e metas. Não leva senhas, números de cartão nem a lista completa de lançamentos. Leia antes de colar.</p><div class="actions"><button class="btn btn-primary" id="copy-summary">Copiar resumo</button><button class="btn btn-quiet" id="show-summary">Ver o texto</button></div><textarea id="summary-text" class="hidden" readonly style="width:100%;height:260px;margin-top:12px;font:12px/1.5 monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--white);color:var(--ink)"></textarea></section><div class="grid two-col"><section class="card"><h2>Exportar backup</h2><p class="section-sub">Gera um arquivo JSON com todos os seus dados (sem criptografia). É o seu seguro se esquecer a senha do cofre: guarde em local seguro, fora do OneDrive da empresa. Para trazer os dados do PFS antigo, exporte lá e use Restaurar aqui.</p><button class="btn btn-primary" id="export-backup">⇩ Exportar backup JSON</button></section><section class="card"><h2>Restaurar backup</h2><p class="section-sub">A restauração substitui os registros atuais. Faça um backup antes de continuar.</p><input type="file" id="import-file" accept=".json,application/json"><button class="btn btn-danger" id="import-backup" style="margin-top:12px">Restaurar backup</button></section></div><div class="notice" style="margin-top:16px">Seus dados ficam criptografados na nuvem e no aparelho. Exporte um backup de vez em quando: se você esquecer a senha do cofre, só ele recupera os dados.</div>`;
 }
 function bindView() {
+  if (currentView === "casa") bindCasa();
   document.querySelectorAll("[data-edit-account]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -2786,6 +2805,8 @@ function bindView() {
         toast("Saldo corrigido.");
       }),
   );
+  const invSort = document.querySelector("#inv-sort");
+  if (invSort) invSort.onchange = () => { const y = window.scrollY; invoiceSort = invSort.value; render(); window.scrollTo(0, y); };
   document.querySelectorAll("[data-txf]").forEach(
     (el) =>
       (el.onchange = () => {
@@ -2800,7 +2821,7 @@ function bindView() {
     (b) =>
       (b.onclick = () => {
         const y = window.scrollY;
-        txFilters[b.dataset.txfClear] = { status: "all", month: "all", year: "all", card: "all" };
+        txFilters[b.dataset.txfClear] = { status: "all", month: "all", year: "all", card: "all", cat: "all" };
         render();
         window.scrollTo(0, y);
       }),
@@ -3631,6 +3652,7 @@ async function bootApp() {
     toggleTxFields();
     bindMoneyMasks();
     render();
+    casaStart();
   } catch (e) {
     document.querySelector("#view").innerHTML =
       `<div class="notice red">Não foi possível abrir os dados: ${esc(e.message)}.</div>`;
@@ -3653,4 +3675,5 @@ async function reloadFromCloud() {
   loadAccentSetting();
   fillSelects();
   render();
+  casaPublish().catch(() => {});
 }
