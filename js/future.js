@@ -159,8 +159,10 @@ function futProject(simulated) {
     for (const it of base.items) {
       if (it.end && k > it.end) continue;
       if (it.every > 1 && (k < it.start || (monthsBetween(it.start, k) - 1) % it.every !== 0)) continue;
-      if (simulated && futState.off[it.id]) continue;
-      const v = simulated && futState.edits[it.id] !== undefined ? futState.edits[it.id] : it.amountCents;
+      // V2.6.8: a mudança (valor novo ou tirar) pode valer só a partir de um mês.
+      const from = (futState.editFrom || {})[it.id], applies = simulated && (!from || k >= from);
+      if (applies && futState.off[it.id]) continue;
+      const v = applies && futState.edits[it.id] !== undefined ? futState.edits[it.id] : it.amountCents;
       if (it.type === "income") inc += v; else fixed += v;
     }
     const one = futOneOff(k);
@@ -194,8 +196,10 @@ function futureHTML() {
     carPmt = c.on ? pricePMT(Math.max(0, cents(c.price) - cents(c.down)), parsePct(c.rate), Math.max(1, Number(c.n) || 1)) : 0,
     monthOpts = Array.from({ length: 24 }, (_, i) => shiftMonth(cur, i + 1)),
     line = (it) => {
-      const off = !!futState.off[it.id], val = futState.edits[it.id];
-      return `<div class="fut-line${off ? " off" : ""}"><div class="fut-name"><strong>${esc(it.name)}</strong><span class="row-meta">${it.card ? "Cartão • " : ""}${it.every > 1 ? RECUR_NAMES[it.every] + " • " : ""}hoje ${money(it.amountCents)}${it.end ? " • até " + invoiceLabel(it.end) : ""}</span></div><input class="fut-val" data-fut-edit="${it.id}" inputmode="numeric" value="${maskBRL(String(val !== undefined ? val : it.amountCents))}" ${off ? "disabled" : ""} aria-label="Valor simulado de ${esc(it.name)}"><button class="small-btn" data-fut-off="${it.id}">${off ? "Voltar" : "Tirar"}</button></div>`;
+      const off = !!futState.off[it.id], val = futState.edits[it.id], from = (futState.editFrom || {})[it.id] || "",
+        touched = off || (val !== undefined && val !== it.amountCents),
+        fromSel = `<select class="fut-from" data-fut-from="${it.id}" aria-label="A partir de"><option value="">desde já</option>${Array.from({ length: futState.months }, (_, i) => shiftMonth(monthKey(today()), i + 2)).map((m) => `<option value="${m}" ${from === m ? "selected" : ""}>a partir de ${invoiceLabel(m)}</option>`).join("")}</select>`;
+      return `<div class="fut-line has-from${off ? " off" : ""}"><div class="fut-name"><strong>${esc(it.name)}</strong><span class="row-meta">${it.card ? "Cartão • " : ""}${it.every > 1 ? RECUR_NAMES[it.every] + " • " : ""}hoje ${money(it.amountCents)}${it.end ? " • até " + invoiceLabel(it.end) : ""}</span></div><input class="fut-val" data-fut-edit="${it.id}" inputmode="numeric" value="${maskBRL(String(val !== undefined ? val : it.amountCents))}" ${off ? "disabled" : ""} aria-label="Valor simulado de ${esc(it.name)}"><button class="small-btn" data-fut-off="${it.id}">${off ? "Voltar" : "Tirar"}</button>${touched ? fromSel : ""}</div>`;
     },
     incs = base.items.filter((i) => i.type === "income"),
     exps = base.items.filter((i) => i.type === "expense").sort((a, b) => b.amountCents - a.amountCents),
@@ -304,6 +308,7 @@ function bindFuture() {
     el.oninput = () => (el.value = maskBRL(el.value));
     el.onchange = () => keep(() => (futState.edits[el.dataset.futEdit] = cents(el.value)));
   });
+  document.querySelectorAll("[data-fut-from]").forEach((el) => (el.onchange = () => keep(() => { futState.editFrom = { ...(futState.editFrom || {}) }; if (el.value) futState.editFrom[el.dataset.futFrom] = el.value; else delete futState.editFrom[el.dataset.futFrom]; })));
   document.querySelectorAll("[data-fut-off]").forEach((b) => (b.onclick = () => keep(() => { const id = b.dataset.futOff; if (futState.off[id]) delete futState.off[id]; else futState.off[id] = true; })));
   document.querySelectorAll("[data-fut-del]").forEach((b) => (b.onclick = () => keep(() => (futState.extras = futState.extras.filter((x) => x.id !== b.dataset.futDel)))));
   const nc = document.querySelector("#fut-newcard");
@@ -343,7 +348,7 @@ function bindFuture() {
     catch (e) { const ta = document.createElement("textarea"); ta.value = txt; ta.style.cssText = "width:100%;height:240px;font:12px monospace;margin-top:10px"; cp.closest(".toolbar").after(ta); ta.select(); toast("Não deu para copiar sozinho: selecione o texto e copie."); }
   };
   const r = document.querySelector("#fut-reset");
-  if (r) r.onclick = () => keep(() => { futState.edits = {}; futState.off = {}; futState.extras = []; futState.variable = null; futState.newCard = null; futState.car.on = false; });
+  if (r) r.onclick = () => keep(() => { futState.edits = {}; futState.off = {}; futState.editFrom = {}; futState.extras = []; futState.variable = null; futState.newCard = null; futState.car.on = false; });
 }
 
 // V2.6.6: texto da simulação para colar na conversa (sem senhas nem lançamentos individuais além das contas fixas).
@@ -355,12 +360,12 @@ function futSummary() {
   L.push("", "## Receitas fixas");
   for (const it of base.items.filter((i) => i.type === "income")) {
     const ed = futState.edits[it.id], off = futState.off[it.id];
-    L.push(`- ${it.name}: ${m(it.amountCents)}${off ? " • TIRADA na simulação" : ed !== undefined && ed !== it.amountCents ? ` • simulado ${m(ed)}` : ""}${it.end ? " • até " + invoiceLabel(it.end) : ""}`);
+    L.push(`- ${it.name}: ${m(it.amountCents)}${off ? " • TIRADA na simulação" : ed !== undefined && ed !== it.amountCents ? ` • simulado ${m(ed)}` : ""}${(off || (ed !== undefined && ed !== it.amountCents)) && (futState.editFrom || {})[it.id] ? " a partir de " + invoiceLabel(futState.editFrom[it.id]) : ""}${it.end ? " • até " + invoiceLabel(it.end) : ""}`);
   }
   L.push("", "## Contas fixas");
   for (const it of base.items.filter((i) => i.type === "expense").sort((a, b) => b.amountCents - a.amountCents)) {
     const ed = futState.edits[it.id], off = futState.off[it.id];
-    L.push(`- ${it.name}: ${m(it.amountCents)}${it.every > 1 ? " • " + RECUR_NAMES[it.every] : ""}${it.card ? " • cartão" : ""}${off ? " • TIRADA na simulação" : ed !== undefined && ed !== it.amountCents ? ` • simulado ${m(ed)}` : ""}${it.end ? " • até " + invoiceLabel(it.end) : ""}`);
+    L.push(`- ${it.name}: ${m(it.amountCents)}${it.every > 1 ? " • " + RECUR_NAMES[it.every] : ""}${it.card ? " • cartão" : ""}${off ? " • TIRADA na simulação" : ed !== undefined && ed !== it.amountCents ? ` • simulado ${m(ed)}` : ""}${(off || (ed !== undefined && ed !== it.amountCents)) && (futState.editFrom || {})[it.id] ? " a partir de " + invoiceLabel(futState.editFrom[it.id]) : ""}${it.end ? " • até " + invoiceLabel(it.end) : ""}`);
   }
   L.push("", "## Premissas");
   L.push(`- Dia a dia fora do cartão: ${m(futState.variable !== null ? futState.variable : base.avgVar)}/mês${futState.variable !== null ? " (digitado)" : " (média calculada)"}`);
