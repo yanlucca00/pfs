@@ -185,7 +185,7 @@ function futureHTML() {
     exps = base.items.filter((i) => i.type === "expense").sort((a, b) => b.amountCents - a.amountCents),
     extraLine = (x) => `<div class="fut-line extra"><div class="fut-name"><strong>${esc(x.name)}</strong><span class="row-meta">${x.type === "income" ? "Receita" : "Despesa"} ${x.once ? "única" : "mensal"}${x.from ? " • a partir de " + invoiceLabel(x.from) : ""}${!x.once && x.until ? " até " + invoiceLabel(x.until) + ` (${monthsBetween(x.from, x.until)}x)` : !x.once ? " • sem fim" : ""}</span></div><span class="money">${money(x.amountCents)}</span><button class="small-btn btn-danger" data-fut-del="${x.id}">Remover</button></div>`,
     changed = Object.keys(futState.edits).length + Object.keys(futState.off).length + futState.extras.length + (c.on ? 1 : 0) + (futState.variable !== null ? 1 : 0) + (futState.newCard ? 1 : 0);
-  return `<div class="toolbar"><div class="section-sub">Mude valores, tire ou acrescente contas e veja o que sobra nos próximos ${futState.months} meses. <strong>Nada aqui altera seus lançamentos.</strong> Parte das suas receitas e contas fixas, das parcelas que você já tem no cartão e do FIES programado.</div><div class="actions"><label class="period-filter">Horizonte<select id="fut-months">${[6, 12, 24, 36].map((m) => `<option value="${m}" ${futState.months === m ? "selected" : ""}>${m} meses</option>`).join("")}</select></label><button class="btn btn-quiet" id="fut-reset" ${changed ? "" : "disabled"}>Desfazer simulação</button></div></div>
+  return `<div class="toolbar"><div class="section-sub">Mude valores, tire ou acrescente contas e veja o que sobra nos próximos ${futState.months} meses. <strong>Nada aqui altera seus lançamentos.</strong> Parte das suas receitas e contas fixas, das parcelas que você já tem no cartão e do FIES programado.</div><div class="actions"><label class="period-filter">Horizonte<select id="fut-months">${[6, 12, 24, 36].map((m) => `<option value="${m}" ${futState.months === m ? "selected" : ""}>${m} meses</option>`).join("")}</select></label><button class="btn btn-primary" id="fut-copy">Copiar simulação</button><button class="btn btn-quiet" id="fut-reset" ${changed ? "" : "disabled"}>Desfazer simulação</button></div></div>
 <div class="grid kpis">
 <div class="card kpi"><div class="kpi-label">Sobra média por mês: hoje</div><div class="kpi-value ${nowAvg < 0 ? "negative" : ""}">${money(nowAvg)}</div><div class="kpi-foot">sem nenhuma mudança</div></div>
 <div class="card kpi ${simAvg >= nowAvg ? "green" : "red"}"><div class="kpi-label">Sobra média: simulada</div><div class="kpi-value ${simAvg < 0 ? "negative" : "positive"}">${money(simAvg)}</div><div class="kpi-foot">${simAvg === nowAvg ? "igual a hoje" : (simAvg > nowAvg ? "+" : "−") + money(Math.abs(simAvg - nowAvg)) + " por mês"}</div><div class="kpi-accent"></div></div>
@@ -259,6 +259,50 @@ function bindFuture() {
   });
   const m = document.querySelector("#fut-months");
   if (m) m.onchange = () => keep(() => (futState.months = Number(m.value)));
+  const cp = document.querySelector("#fut-copy");
+  if (cp) cp.onclick = async () => {
+    const txt = futSummary();
+    try { await navigator.clipboard.writeText(txt); toast("Simulação copiada. Cole na conversa."); }
+    catch (e) { const ta = document.createElement("textarea"); ta.value = txt; ta.style.cssText = "width:100%;height:240px;font:12px monospace;margin-top:10px"; cp.closest(".toolbar").after(ta); ta.select(); toast("Não deu para copiar sozinho: selecione o texto e copie."); }
+  };
   const r = document.querySelector("#fut-reset");
   if (r) r.onclick = () => keep(() => { futState.edits = {}; futState.off = {}; futState.extras = []; futState.variable = null; futState.newCard = null; futState.car.on = false; });
+}
+
+// V2.6.6: texto da simulação para colar na conversa (sem senhas nem lançamentos individuais além das contas fixas).
+function futSummary() {
+  const m = (c) => money(c).replace(/ /g, " "),
+    cur = monthKey(today()), sim = futProject(true), now = futProject(false), base = sim.base, L = [];
+  L.push(`# Simulador de futuro PFS • gerado em ${fmtDate(today())} • ${futState.months} meses`);
+  L.push(`- Saldo previsto no fim de ${monthName(cur)}: ${m(sim.startBal)}`);
+  L.push("", "## Receitas fixas");
+  for (const it of base.items.filter((i) => i.type === "income")) {
+    const ed = futState.edits[it.id], off = futState.off[it.id];
+    L.push(`- ${it.name}: ${m(it.amountCents)}${off ? " • TIRADA na simulação" : ed !== undefined && ed !== it.amountCents ? ` • simulado ${m(ed)}` : ""}${it.end ? " • até " + invoiceLabel(it.end) : ""}`);
+  }
+  L.push("", "## Contas fixas");
+  for (const it of base.items.filter((i) => i.type === "expense").sort((a, b) => b.amountCents - a.amountCents)) {
+    const ed = futState.edits[it.id], off = futState.off[it.id];
+    L.push(`- ${it.name}: ${m(it.amountCents)}${it.every > 1 ? " • " + RECUR_NAMES[it.every] : ""}${it.card ? " • cartão" : ""}${off ? " • TIRADA na simulação" : ed !== undefined && ed !== it.amountCents ? ` • simulado ${m(ed)}` : ""}${it.end ? " • até " + invoiceLabel(it.end) : ""}`);
+  }
+  L.push("", "## Premissas");
+  L.push(`- Dia a dia fora do cartão: ${m(futState.variable !== null ? futState.variable : base.avgVar)}/mês${futState.variable !== null ? " (digitado)" : " (média calculada)"}`);
+  L.push(`- Cartão: conta no mínimo o teto de cada mês nas faturas abertas • além do teto: ${m(futState.newCard || 0)}/mês`);
+  for (const c of cards) L.push(`  - ${c.name}: teto padrão ${c.budgetCents ? m(c.budgetCents) : "sem teto"}${c.budgetByMonth && Object.keys(c.budgetByMonth).length ? " • por mês: " + Object.entries(c.budgetByMonth).sort().map(([k, v]) => `${invoiceLabel(k)} ${m(v)}`).join(", ") : ""}`);
+  if (futState.extras.length) {
+    L.push("", "## Acrescentados na simulação");
+    for (const x of futState.extras) L.push(`- ${x.name}: ${x.type === "income" ? "receita" : "despesa"} ${m(x.amountCents)} ${x.once ? "uma vez" : "por mês"}${x.from ? " a partir de " + invoiceLabel(x.from) : ""}${!x.once && x.until ? " até " + invoiceLabel(x.until) : ""}`);
+  }
+  if (futState.car.on) {
+    const c = futState.car;
+    L.push("", "## Carro (simulado)");
+    L.push(`- Preço ${m(cents(c.price))} • entrada ${m(cents(c.down))} • juros ${c.rate}% a.m. • ${c.n} parcelas • a partir de ${c.start ? invoiceLabel(c.start) : "—"}`);
+    L.push(`- Custos por mês: seguro ${m(cents(c.insurance))} • IPVA ${m(cents(c.ipva))} • combustível ${m(cents(c.fuel))} • manutenção ${m(cents(c.upkeep))}`);
+  }
+  L.push("", "## Mês a mês");
+  L.push("- Colunas: receitas | fixas | cartão (mín. teto) | além do teto | FIES | dia a dia | carro | SOBRA | sobra sem cartão novo | sem mudanças | saldo acumulado");
+  sim.rows.forEach((r, i) => L.push(`- ${invoiceLabel(r.k)}: ${m(r.inc)} | ${m(r.fixed)} | ${m(r.inst)} | ${m(r.newCard)} | ${m(r.fies)} | ${m(r.variable)} | ${m(r.car)} | ${m(r.free)} | ${m(r.freeNoCard)} | ${m(now.rows[i].free)} | ${m(r.bal)}`));
+  const neg = sim.rows.filter((r) => r.free < 0).map((r) => invoiceLabel(r.k)), low = sim.rows.reduce((a, r) => (r.bal < a.bal ? r : a), sim.rows[0]);
+  L.push("", `- Meses negativos: ${neg.length ? neg.join(", ") : "nenhum"} • menor saldo acumulado: ${m(low.bal)} em ${invoiceLabel(low.k)}`);
+  return L.join("\n");
 }
