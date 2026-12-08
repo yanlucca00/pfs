@@ -848,8 +848,9 @@ function monthCash(key) {
     accountsV = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card" && inMonth(t)).reduce((s, t) => s + t.amountCents, 0),
     invoices = cards.reduce((s, c) => s + invoiceForecastCents(buildInvoice(c, key)), 0),
     fiesV = fies.filter((x) => !fiesIsPaid(x) && (x.payMonth || !fiesIsLate(x)) && fiesMonth(x) === key).reduce((s, x) => s + fiesAmount(x) - fiesInstallmentPaidCents(x), 0),
+    invoicesLaunched = cards.reduce((s, c) => s + buildInvoice(c, key).total, 0),
     out = accountsV + invoices + fiesV;
-  return { key, income, accounts: accountsV, invoices, fies: fiesV, out, free: income - out };
+  return { key, income, accounts: accountsV, invoices, invoicesLaunched, fies: fiesV, out, free: income - out, freeNoCard: income - (accountsV + invoicesLaunched + fiesV) };
 }
 function forecastChartHTML(selectedKey) {
   const start = monthKey(today()),
@@ -2064,11 +2065,13 @@ function analysisSummary() {
   // V2.6.2: caixa dos próximos 12 meses (o que entra x o que vence: contas, faturas pelo vencimento e FIES programado).
   L.push("", "## Caixa mês a mês (próximos 12 meses)");
   L.push("- Entra = receitas lançadas. Sai = contas que vencem + faturas que vencem + FIES do mês e programado. Fatura ainda aberta conta no mínimo o teto do cartão.");
-  let acc = 0;
+  L.push("- Dois cenários: \"com teto\" (gastando o teto do cartão) e \"sem cartão novo\" (só o que já está lançado nas faturas).");
+  let acc = 0, accNo = 0;
   for (let i = 0; i < 12; i++) {
     const c = monthCash(shiftMonth(cur, i));
     acc += c.free;
-    L.push(`- ${invoiceLabel(c.key)}: entra ${m(c.income)} • sai ${m(c.out)} (contas ${m(c.accounts)}, faturas ${m(c.invoices)}, FIES ${m(c.fies)}) • sobra ${m(c.free)} • sobras somadas desde ${monthName(cur)}: ${m(acc)}`);
+    accNo += c.freeNoCard;
+    L.push(`- ${invoiceLabel(c.key)}: entra ${m(c.income)} • contas ${m(c.accounts)} • faturas ${m(c.invoices)} com teto / ${m(c.invoicesLaunched)} já lançado • FIES ${m(c.fies)} • sobra com teto ${m(c.free)} (somado ${m(acc)}) • sobra sem cartão novo ${m(c.freeNoCard)} (somado ${m(accNo)})`);
   }
   const pendingNow = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card" && t.status !== "paid" && (t.postponedTo || monthKey(t.dueDate)) <= cur);
   if (pendingNow.length) {

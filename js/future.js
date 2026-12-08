@@ -107,7 +107,7 @@ function futBase() {
 }
 // Cartão já lançado: tudo o que já está nas faturas que vencem no mês (compras e parcelas),
 // menos o que você já abateu. Assinaturas/fixas no cartão ficam em "Fixas" para não contar duas vezes.
-function futInstallments(k) {
+function futInstallments(k, noNew) {
   let sum = 0;
   for (const c of cards) {
     const inv = buildInvoice(c, k),
@@ -116,7 +116,7 @@ function futInstallments(k) {
     const launched = Math.max(0, items - Math.max(0, inv.paid - fixedPart)),
       // Fatura que ainda recebe compras: conta no mínimo o teto (menos as assinaturas, que já estão em Fixas).
       floor = c.budgetCents && today() < inv.closing ? Math.max(0, c.budgetCents - fixedPart) : 0;
-    sum += Math.max(launched, floor);
+    sum += noNew ? launched : Math.max(launched, floor);
   }
   return sum;
 }
@@ -163,7 +163,8 @@ function futProject(simulated) {
       out = fixed + inst + newCard + fiesV + variable + carTotal,
       free = inc - out;
     bal += free;
-    rows.push({ k, inc, fixed, inst, newCard, fies: fiesV, variable, car: carTotal, carDown: car.down, out, free, bal });
+    const instLaunched = futInstallments(k, true), freeNoCard = free + inst + newCard - instLaunched;
+    rows.push({ k, inc, fixed, inst, newCard, instLaunched, freeNoCard, fies: fiesV, variable, car: carTotal, carDown: car.down, out, free, bal });
   }
   return { rows, startBal, base };
 }
@@ -217,10 +218,11 @@ function futureHTML() {
 <div><strong>Além do teto</strong> o valor hipotético que você digitar acima do teto.</div>
 <div><strong>FIES</strong> parcela do mês + as atrasadas que você programou para aquele mês.</div>
 <div><strong>Dia a dia</strong> gastos não fixos fora do cartão (débito, pix, dinheiro).</div>
-<div><strong>Sobra</strong> receitas − tudo isso. Negativo = o mês não fecha.</div>
+<div><strong>Sobra</strong> receitas − tudo isso, contando o teto do cartão. Negativo = o mês não fecha.</div>
+<div><strong>Sobra sem cartão novo</strong> a mesma conta se você não passar mais nada no cartão (só o que já está lançado). É o melhor caso.</div>
 <div><strong>Sem mudanças</strong> a sobra que daria se você não mexesse em nada no simulador, para comparar.</div>
-<div><strong>Saldo acumulado</strong> quanto teria nas contas no fim do mês: o saldo previsto para o fim de ${monthName(cur)} (${money(sim.startBal)}) somado às sobras mês a mês. Se fica negativo, é cheque especial ou dívida.</div></div><div class="table-wrap"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Fixas</th><th>Cartão (mín. teto)</th><th>Além do teto</th><th>FIES</th><th>Dia a dia</th><th>Carro</th><th>Sobra</th><th>Sem mudanças</th><th>Saldo acumulado</th></tr></thead><tbody>${sim.rows
-    .map((r, i) => `<tr><td><strong>${invoiceLabel(r.k)}</strong></td><td class="money positive">${money(r.inc)}</td><td class="money">${money(r.fixed)}</td><td class="money">${money(r.inst)}</td><td class="money">${r.newCard ? money(r.newCard) : "—"}</td><td class="money">${money(r.fies)}</td><td class="money">${money(r.variable)}</td><td class="money">${r.car ? money(r.car) + (r.carDown ? '<div class="row-meta">com entrada</div>' : "") : "—"}</td><td class="money ${r.free < 0 ? "negative" : "positive"}"><strong>${money(r.free)}</strong></td><td class="money muted">${money(now.rows[i].free)}</td><td class="money ${r.bal < 0 ? "negative" : ""}"><strong>${money(r.bal)}</strong></td></tr>`)
+<div><strong>Saldo acumulado</strong> quanto teria nas contas no fim do mês: o saldo previsto para o fim de ${monthName(cur)} (${money(sim.startBal)}) somado às sobras mês a mês. Se fica negativo, é cheque especial ou dívida.</div></div><div class="table-wrap"><table><thead><tr><th>Mês</th><th>Receitas</th><th>Fixas</th><th>Cartão (mín. teto)</th><th>Além do teto</th><th>FIES</th><th>Dia a dia</th><th>Carro</th><th>Sobra</th><th>Sobra sem cartão novo</th><th>Sem mudanças</th><th>Saldo acumulado</th></tr></thead><tbody>${sim.rows
+    .map((r, i) => `<tr><td><strong>${invoiceLabel(r.k)}</strong></td><td class="money positive">${money(r.inc)}</td><td class="money">${money(r.fixed)}</td><td class="money">${money(r.inst)}</td><td class="money">${r.newCard ? money(r.newCard) : "—"}</td><td class="money">${money(r.fies)}</td><td class="money">${money(r.variable)}</td><td class="money">${r.car ? money(r.car) + (r.carDown ? '<div class="row-meta">com entrada</div>' : "") : "—"}</td><td class="money ${r.free < 0 ? "negative" : "positive"}"><strong>${money(r.free)}</strong></td><td class="money ${r.freeNoCard < 0 ? "negative" : "positive"}">${money(r.freeNoCard)}</td><td class="money muted">${money(now.rows[i].free)}</td><td class="money ${r.bal < 0 ? "negative" : ""}"><strong>${money(r.bal)}</strong></td></tr>`)
     .join("")}</tbody></table></div></section>`;
 }
 function bindFuture() {
