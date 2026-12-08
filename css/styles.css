@@ -276,3 +276,6 @@ html.has-accent,html.has-accent[data-theme]{--chart-line:var(--accent-line)}
 .casa-setup label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
 .casa-setup label.check-line{flex-direction:row;align-items:center;gap:8px;font-weight:400}
 @media(max-width:700px){.casa-kpis{grid-template-columns:1fr 1fr}.casa-add{grid-template-columns:1fr 1fr}.casa-add input[name=desc],.casa-add .btn{grid-column:1/-1}.casa-setup .form-grid{grid-template-columns:1fr}}
+.casa-cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 16px;margin-top:8px}
+.casa-cats label{display:flex;align-items:center;gap:8px;font-size:13px}
+details summary{cursor:pointer}

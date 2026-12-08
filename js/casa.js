@@ -11,13 +11,20 @@ function casaIsShared(t) {
   const cats = (casa.data?.cats || CASA_DEFAULT_CATS).map(casaNorm);
   return cats.includes(casaNorm(categoryName(t.categoryId)));
 }
+// Ocultar vale para a compra inteira (todas as parcelas) ou para a série da conta fixa.
+const casaRootId = (t) => t.parentId || t.recurrenceId || t.id;
+function casaHidden(t) {
+  const root = transactions.find((x) => x.id === casaRootId(t));
+  return !!(t.casaHide || root?.casaHide);
+}
+const casaIsOwner = () => !!casa.row && casa.row.created_by === window.pfsShared?.user()?.id;
 function casaMyEntries() {
   const cur = monthKey(today()), out = [];
   for (let i = -CASA_WINDOW_BACK; i <= CASA_WINDOW_AHEAD; i++) {
     const k = shiftMonth(cur, i);
     for (const t of monthTransactions(k))
-      if (t.type === "expense" && casaIsShared(t))
-        out.push({ id: t.id, k, d: t.paymentMethod === "card" ? t.entryDate : t.dueDate || t.entryDate, desc: t.description || "", cat: categoryName(t.categoryId), c: t.amountCents, m: t.paymentMethod === "card" ? "Cartão" : "Conta", ok: t.status === "paid" });
+      if (t.type === "expense" && casaIsShared(t) && !casaHidden(t))
+        out.push({ id: t.id, root: casaRootId(t), k, d: t.paymentMethod === "card" ? t.entryDate : t.dueDate || t.entryDate, desc: t.description || "", cat: categoryName(t.categoryId), c: t.amountCents, m: t.paymentMethod === "card" ? "Cartão" : "Conta", ok: t.status === "paid" });
   }
   return out;
 }
@@ -33,7 +40,7 @@ function casaMerge(a, b) {
 }
 async function casaFetch() {
   const S = window.pfsShared;
-  const { data, error } = await S.sb.from("households").select("id,members,salt,iv,data,fmt,version").order("created_at").limit(1);
+  const { data, error } = await S.sb.from("households").select("id,members,created_by,salt,iv,data,fmt,version").order("created_at").limit(1);
   if (error) throw error;
   return data && data[0];
 }
@@ -142,7 +149,20 @@ function casaContasHTML() {
   return `<div class="toolbar"><div class="resumo-nav"><button class="icon-btn" data-casa-month="-1" aria-label="Mês anterior">‹</button><strong>${invoiceLabel(k)}</strong><button class="icon-btn" data-casa-month="1" aria-label="Próximo mês">›</button></div><div class="section-sub">Categorias da casa: ${esc((casa.data.cats || CASA_DEFAULT_CATS).join(", "))}. Cartão conta no mês da fatura.</div></div>
 <div class="grid kpis casa-kpis">${kpis}<div class="card kpi green"><div class="kpi-label">Total da casa</div><div class="kpi-value">${money(total)}</div><div class="kpi-foot">${rows.length} lançamento(s)</div><div class="kpi-accent"></div></div></div>
 <section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Por categoria</h2></div></div><div class="table-wrap"><table><thead><tr><th>Categoria</th>${people.map((p) => `<th>${esc(p.name)}</th>`).join("")}<th>Total</th></tr></thead><tbody>${cats.map((c) => `<tr><td><strong>${esc(c)}</strong></td>${people.map((p) => `<td class="money">${money(tot(rows.filter((r) => r.cat === c && r.who.email === p.email)))}</td>`).join("")}<td class="money"><strong>${money(tot(rows.filter((r) => r.cat === c)))}</strong></td></tr>`).join("") || `<tr><td colspan="${people.length + 2}" class="empty">Nada lançado nessas categorias em ${monthName(k)}.</td></tr>`}</tbody></table></div></section>
-<section class="card"><div class="section-head"><div><h2>Lançamentos</h2><div class="section-sub">Para mudar um valor, edite no PFS de quem lançou. Atualiza sozinho.</div></div><label class="period-filter">Quem<select id="casa-who"><option value="all">Os dois</option>${people.map((p) => `<option value="${p.email}" ${casa.who === p.email ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Quem</th><th>Meio</th><th>Valor</th></tr></thead><tbody>${shown.map((r) => `<tr><td>${fmtDate(r.d)}</td><td><strong>${esc(r.desc)}</strong></td><td>${esc(r.cat)}</td><td><span class="badge ${r.who.me ? "gray" : "fixed"}">${esc(r.who.name)}</span></td><td>${r.m}</td><td class="money">${money(r.c)}</td></tr>`).join("") || '<tr><td colspan="6" class="empty">Nenhum lançamento.</td></tr>'}</tbody></table></div></section>`;
+<section class="card"><div class="section-head"><div><h2>Lançamentos</h2><div class="section-sub">Para mudar um valor, edite no PFS de quem lançou. Atualiza sozinho.</div></div><label class="period-filter">Quem<select id="casa-who"><option value="all">Os dois</option>${people.map((p) => `<option value="${p.email}" ${casa.who === p.email ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label></div><div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Quem</th><th>Meio</th><th>Valor</th><th></th></tr></thead><tbody>${shown.map((r) => `<tr><td>${fmtDate(r.d)}</td><td><strong>${esc(r.desc)}</strong></td><td>${esc(r.cat)}</td><td><span class="badge ${r.who.me ? "gray" : "fixed"}">${esc(r.who.name)}</span></td><td>${r.m}</td><td class="money">${money(r.c)}</td><td>${r.who.me ? `<button class="small-btn" data-casa-hide="${r.root || r.id}" title="Deixa de aparecer na casa (a compra inteira ou a conta fixa toda)">Ocultar</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="7" class="empty">Nenhum lançamento.</td></tr>'}</tbody></table></div></section>
+${casaHiddenHTML(k)}${casaCatsHTML()}`;
+}
+function casaHiddenHTML(k) {
+  const seen = new Set(), list = monthTransactions(k).filter((t) => t.type === "expense" && casaIsShared(t) && casaHidden(t) && !seen.has(casaRootId(t)) && seen.add(casaRootId(t)));
+  if (!list.length) return "";
+  return `<section class="card" style="margin-top:16px"><details><summary><strong>Ocultos por você em ${monthName(k)} (${list.length})</strong> <span class="row-meta">só você vê esta lista</span></summary><div class="list-stack" style="margin-top:8px">${list.map((t) => `<div class="casa-item"><div class="casa-item-name"><strong>${esc(t.description)}</strong><span class="row-meta">${esc(categoryName(t.categoryId))}</span></div><span class="casa-qty">${money(t.amountCents)}</span><button class="small-btn" data-casa-show="${casaRootId(t)}">Mostrar</button></div>`).join("")}</div></details></section>`;
+}
+function casaCatsHTML() {
+  const cur = casa.data.cats || CASA_DEFAULT_CATS;
+  if (!casaIsOwner()) return `<div class="section-sub" style="margin-top:12px">Quem criou a casa escolhe as categorias compartilhadas. Para um lançamento seu não aparecer aqui, use "Ocultar".</div>`;
+  const names = [...new Set([...categories.filter((c) => c.type === "expense").map((c) => c.name), ...cur])].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const on = new Set(cur.map(casaNorm));
+  return `<section class="card" style="margin-top:16px"><details><summary><strong>Categorias compartilhadas</strong> <span class="row-meta">só você (quem criou a casa) pode mudar</span></summary><p class="section-sub">Lançamentos dessas categorias aparecem na casa, os seus e os dela. Ela precisa usar categorias com o mesmo nome.</p><div class="casa-cats">${names.map((n) => `<label class="check-line"><input type="checkbox" data-casa-cat="${esc(n)}" ${on.has(casaNorm(n)) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</div><button class="btn btn-primary" id="casa-cats-save" style="margin-top:10px">Salvar categorias</button></details></section>`;
 }
 function casaListHTML() {
   const people = casaPeople(), nameOf = (e) => people.find((p) => p.email === e)?.name || (e || "").split("@")[0];
@@ -168,7 +188,7 @@ function bindCasa() {
       const salt = S.newSalt(), key = await S.deriveKey(f.pass.value, salt);
       const data = { v: 1, name: f.name.value.trim() || "Casa", cats: CASA_DEFAULT_CATS, catsAt: Date.now(), items: {}, people: { [me]: { name: f.me.value.trim(), entries: [], at: Date.now() } } };
       const enc = await S.encrypt(key, data);
-      const { data: rows, error } = await S.sb.from("households").insert({ members: [me, partner], salt, ...enc, version: 1 }).select("id,members,salt,iv,data,fmt,version");
+      const { data: rows, error } = await S.sb.from("households").insert({ members: [me, partner], salt, ...enc, version: 1 }).select("id,members,created_by,salt,iv,data,fmt,version");
       if (error) throw error;
       casa.row = rows[0]; casa.key = key; casa.data = data; casa.version = 1; casa.status = "open";
       if (f.remember.checked) await S.keySet(casa.row.id, key);
@@ -199,5 +219,20 @@ function bindCasa() {
   };
   document.querySelectorAll("[data-casa-done]").forEach((c) => (c.onchange = () => guard(() => casaSave((d) => { const i = d.items[c.dataset.casaDone]; if (i) { i.done = c.checked; i.at = Date.now(); } }))));
   document.querySelectorAll("[data-casa-del]").forEach((b) => (b.onclick = () => guard(() => casaSave((d) => { const i = d.items[b.dataset.casaDel]; if (i) { i.del = true; i.at = Date.now(); } }))));
+  const setHide = (rootId, hide) => guard(async () => {
+    const t = transactions.find((x) => x.id === rootId);
+    if (!t) throw new Error("Lançamento não encontrado.");
+    await put("transactions", { ...t, casaHide: hide });
+    await refresh();
+    await casaPublish();
+    toast(hide ? "Não aparece mais na casa." : "Voltou a aparecer na casa.");
+  });
+  document.querySelectorAll("[data-casa-hide]").forEach((b) => (b.onclick = () => setHide(b.dataset.casaHide, true)));
+  document.querySelectorAll("[data-casa-show]").forEach((b) => (b.onclick = () => setHide(b.dataset.casaShow, false)));
+  $("#casa-cats-save") && ($("#casa-cats-save").onclick = () => {
+    if (!casaIsOwner()) return toast("Só quem criou a casa pode mudar as categorias.");
+    const cats = [...document.querySelectorAll("[data-casa-cat]:checked")].map((c) => c.dataset.casaCat);
+    guard(async () => { await casaSave((d) => { d.cats = cats; d.catsAt = Date.now(); }); await casaPublish(); toast("Categorias salvas."); });
+  });
   $("#casa-clear") && ($("#casa-clear").onclick = () => guard(() => casaSave((d) => { for (const i of Object.values(d.items || {})) if (i.done && !i.del) { i.del = true; i.at = Date.now(); } })));
 }
