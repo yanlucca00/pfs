@@ -593,6 +593,61 @@ function statusBadge(status, t = null) {
 }
 // Conta marcada como "Não paguei" continua devida e aparece nos meses seguintes até ser paga.
 // V2.2: "Adiar" grava postponedTo; a conta passa a aparecer a partir desse mês, marcada como atrasada.
+// V2.7: Adiar escolhe o mês. Para contas fixas, dá para "ficar um mês atrasado" até um mês e pagar duas nele.
+let postponeCtx = null;
+function postponeSeries(t, from) {
+  const base = t.recurrenceId || (t.recurring ? t.id : null);
+  if (!base) return [];
+  return transactions
+    .filter((x) => (x.recurrenceId === base || x.id === base) && x.status !== "paid" && x.paymentMethod !== "card" && monthKey(x.dueDate) >= monthKey(t.dueDate))
+    .sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""));
+}
+function openPostpone(t, from) {
+  const series = postponeSeries(t, from),
+    opts = (start, n) => Array.from({ length: n }, (_, i) => shiftMonth(start, i + 1)),
+    q = (s) => document.querySelector(s);
+  postponeCtx = { t, from, series };
+  q("#postpone-title").textContent = `Adiar "${t.description}"`;
+  q("#postpone-to").innerHTML = opts(from, 12).map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("");
+  q("#postpone-until").innerHTML = opts(from, 11).map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("");
+  q("#postpone-until").value = shiftMonth(from, 2);
+  q("#postpone-roll-opt").classList.toggle("hidden", series.length < 2);
+  q("#postpone-roll-sel").classList.toggle("hidden", series.length < 2);
+  q('#postpone-form [value="single"]').checked = true;
+  postponePreview();
+  q("#postpone-dialog").showModal();
+}
+function postponePlan() {
+  const { t, from, series } = postponeCtx,
+    mode = document.querySelector('#postpone-form [name="mode"]:checked').value;
+  if (mode === "single") return [{ tx: t, to: document.querySelector("#postpone-to").value }];
+  const until = document.querySelector("#postpone-until").value;
+  // A conta deste mês e as seguintes (até o mês antes de regularizar) vão, cada uma, para o mês seguinte.
+  return series.filter((x) => monthKey(x.dueDate) >= monthKey(t.dueDate) && shiftMonth(monthKey(x.dueDate), 1) <= until && (x.id === t.id || monthKey(x.dueDate) > monthKey(t.dueDate))).map((x) => ({ tx: x, to: shiftMonth(x.id === t.id ? from : monthKey(x.dueDate), 1) }));
+}
+function postponePreview() {
+  if (!postponeCtx) return;
+  const plan = postponePlan(), last = plan[plan.length - 1], mode = document.querySelector('#postpone-form [name="mode"]:checked').value;
+  document.querySelector("#postpone-preview").innerHTML =
+    mode === "single"
+      ? `Sai de ${monthName(postponeCtx.from)} e entra em <strong>${monthName(last.to)}</strong> como atrasada (${money(postponeCtx.t.amountCents)}).`
+      : `${plan.length} parcela(s) passam a ser pagas um mês depois: ${plan.map((p) => `${monthName(monthKey(p.tx.dueDate)).slice(0, 3)}→${monthName(p.to).slice(0, 3)}`).join(", ")}. Em <strong>${monthName(last.to)}</strong> você paga duas (${money(last.tx.amountCents)} atrasada + a do mês) e fica em dia.`;
+}
+document.querySelector("#postpone-form").addEventListener("change", postponePreview);
+document.querySelector("#postpone-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!postponeCtx) return;
+  for (const { tx, to } of postponePlan()) {
+    await put("transactions", { ...tx, status: "unpaid", unpaidAt: tx.unpaidAt || today(), postponedTo: to, updatedAt: new Date().toISOString() });
+  }
+  postponeCtx = null;
+  document.querySelector("#postpone-dialog").close();
+  const y = window.scrollY;
+  await refresh();
+  render();
+  window.scrollTo(0, y);
+  toast("Conta adiada.");
+});
 const isCarriedUnpaid = (t, key) =>
   t.status === "unpaid" && t.paymentMethod !== "card" && (t.postponedTo ? key >= t.postponedTo : monthKey(t.dueDate) < key);
 function render() {
@@ -1086,7 +1141,7 @@ function commitmentRow(c, key, checks) {
   if (c.status === "paid" || c.status === "postponed") act = c.status === "postponed" ? `<button class="small-btn" data-pay-tx="${c.id}">Paguei</button>` : "";
   else if (c.kind === "Dívida") act = `<button class="small-btn" data-fies-pay="${c.id}">Paguei</button><button class="small-btn" data-postpone-fies="${c.id}" data-from-month="${key}">Adiar</button>`;
   else if (c.kind === "Fatura") act = `<button class="small-btn" data-open-invoice="${c.id}">Abrir fatura</button>`;
-  else act = `<button class="small-btn" data-pay-tx="${c.id}">${c.kind === "Recebimento" ? "Recebi" : "Paguei"}</button>${c.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${c.id}" data-from-month="${key}" title="Joga para o mês seguinte, marcada como atrasada">Adiar</button>` : ""}`;
+  else act = `<button class="small-btn" data-pay-tx="${c.id}">${c.kind === "Recebimento" ? "Recebi" : "Paguei"}</button>${c.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${c.id}" data-from-month="${key}" title="Escolha para quando adiar">Adiar</button>` : ""}`;
   return `<tr${ok ? ' class="row-checked"' : ""}><td><input type="checkbox" class="check-tx" data-check-commit="${esc(c.id)}" data-check-month="${key}" ${ok ? "checked" : ""} aria-label="Conferido: ${esc(c.name)}"></td><td><strong>${esc(c.name)}</strong><div class="row-meta">${c.kind}${c.cat && c.kind !== "Dívida" && c.kind !== "Fatura" ? " • " + esc(c.cat) : ""}</div></td><td>${fmtDate(c.due)}</td><td class="money">${money(c.value)}</td><td>${st}</td><td><div class="actions">${act}</div></td></tr>`;
 }
 let commitFilter = "all", commitSort = "due", commitCat = "all";
@@ -2724,18 +2779,9 @@ function bindView() {
   );
   document.querySelectorAll("[data-unpaid-tx]").forEach(
     (b) =>
-      (b.onclick = async () => {
+      (b.onclick = () => {
         const t = transactions.find((x) => x.id === b.dataset.unpaidTx);
-        if (!t) return;
-        const to = shiftMonth(b.dataset.fromMonth || monthKey(t.dueDate), 1);
-        if (!confirm(`Adiar "${t.description}" para ${monthName(to)}? Ela fica marcada como atrasada e soma nas contas de ${monthName(to)} até você registrar o pagamento.`)) return;
-        t.status = "unpaid";
-        t.unpaidAt = t.unpaidAt || today();
-        t.postponedTo = to;
-        t.updatedAt = new Date().toISOString();
-        await put("transactions", t);
-        await refresh();
-        render();
+        if (t) openPostpone(t, b.dataset.fromMonth || monthKey(t.dueDate));
       }),
   );
   const keepScroll = async (fn) => {

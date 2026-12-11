@@ -291,3 +291,8 @@ details summary{cursor:pointer}
 
 
 .fut-from{grid-column:1/-1;justify-self:end;margin-top:-2px;font-size:12px;padding:4px 8px;min-width:0;max-width:100%}
+
+.postpone-opts{display:grid;gap:10px}
+.postpone-opts .check-label{align-items:flex-start;gap:10px}
+.postpone-opts small{color:var(--slate);font-weight:400}
+.postpone-sel{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;margin-left:28px}

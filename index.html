@@ -44,7 +44,7 @@
       </header>
       <div id="budget-alerts" class="view"></div>
       <section id="view" class="view"></section>
-      <footer class="footer">PFS V2.6.8 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
+      <footer class="footer">PFS V2.7.0 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
     </main>
   </div>
   <dialog id="transaction-dialog" class="modal">
@@ -94,6 +94,19 @@
       <div class="form-grid"><label>Primeiro vencimento<input name="firstDate" type="date" value="2024-01-01" required></label><label>Quantidade de parcelas<input name="count" type="number" min="1" max="600" value="120" required></label><label>Valor da parcela em dia (R$)<input name="amount" type="text" inputmode="numeric" data-money value="474,00" required></label><label>Valor da parcela atrasada (R$)<input name="lateAmount" type="text" inputmode="numeric" data-money value="500,00"></label></div>
       <p class="form-note">Parcelas com vencimento antes do mês atual e não pagas aparecem como atrasadas, com o valor de atraso. Quando um mês passa sem pagamento, a parcela daquele mês passa a valer o valor de atraso. Parcelas que você já marcou como pagas são mantidas.</p>
       <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="fies-gen-dialog">Cancelar</button><button class="btn btn-primary">Gerar parcelas</button></div>
+    </form>
+  </dialog>
+  <dialog id="postpone-dialog" class="modal">
+    <form id="postpone-form" method="dialog">
+      <div class="modal-head"><div><div class="eyebrow">ADIAR CONTA</div><h2 id="postpone-title">Adiar</h2></div><button type="button" class="icon-btn" data-close="postpone-dialog">✕</button></div>
+      <div class="postpone-opts">
+        <label class="check-label"><input type="radio" name="mode" value="single" checked> <span><strong>Só esta conta</strong><br><small>Ela fica atrasada e entra nas contas do mês escolhido.</small></span></label>
+        <label class="postpone-sel">Pagar em<select id="postpone-to"></select></label>
+        <label class="check-label" id="postpone-roll-opt"><input type="radio" name="mode" value="roll"> <span><strong>Ficar um mês atrasado até regularizar</strong><br><small>Esta e as próximas parcelas passam a ser pagas sempre um mês depois. No mês escolhido você paga duas e fica em dia.</small></span></label>
+        <label class="postpone-sel" id="postpone-roll-sel">Regularizar em<select id="postpone-until"></select></label>
+      </div>
+      <div class="notice" id="postpone-preview" style="margin-top:12px"></div>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="postpone-dialog">Cancelar</button><button class="btn btn-primary">Adiar</button></div>
     </form>
   </dialog>
   <dialog id="fies-pay-dialog" class="modal">
