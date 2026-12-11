@@ -1136,7 +1136,7 @@ async function setMonthChecks(key, set) {
 }
 function commitmentRow(c, key, checks) {
   const ok = checks && checks.has(c.id);
-  const st = c.status === "postponed" ? `<span class="badge gray">Adiada p/ ${esc(invoiceLabel(c.postponedTo).slice(0, 3).toLowerCase())}</span>` : statusBadge(c.status);
+  const st = c.status === "postponed" ? `<span class="badge red">Atrasada • paga em ${esc(invoiceLabel(c.postponedTo).slice(0, 3).toLowerCase())}</span>` : c.status === "unpaid" ? '<span class="badge red">Atrasada • pagar agora</span>' : statusBadge(c.status);
   let act = "";
   if (c.status === "paid" || c.status === "postponed") act = c.status === "postponed" ? `<button class="small-btn" data-pay-tx="${c.id}">Paguei</button>` : "";
   else if (c.kind === "Dívida") act = `<button class="small-btn" data-fies-pay="${c.id}">Paguei</button><button class="small-btn" data-postpone-fies="${c.id}" data-from-month="${key}">Adiar</button>`;
