@@ -1661,7 +1661,48 @@ function accountsHTML() {
       })
       .join("") ||
     '<div class="card empty">Nenhuma conta cadastrada. O PFS não presume saldos bancários.</div>'
-  }</div>`;
+  }</div>${statementHTML()}`;
+}
+// V2.8: extrato por conta, mês a mês, com saldo linha a linha (só o que foi confirmado entra no saldo).
+let stmtAccount = null, stmtMonth = null;
+function statementRows(a) {
+  const fixes = a.balanceFixes || [],
+    rows = transactions
+      .filter((t) => t.accountId === a.id && t.status === "paid" && (t.type === "income" || t.type === "expense" || t.type === "card_payment"))
+      .map((t) => ({
+        id: t.id,
+        date: t.paidAt || t.dueDate || t.entryDate || "",
+        desc: t.type === "card_payment" ? `Pagamento fatura ${cards.find((c) => c.id === t.cardId)?.name || ""} ${t.invoiceKey ? invoiceLabel(t.invoiceKey) : ""}`.trim() : t.description,
+        cat: t.type === "card_payment" ? "Fatura de cartão" : categoryName(t.categoryId),
+        v: t.type === "income" ? t.amountCents : -t.amountCents,
+      }));
+  for (const f of fixes) rows.push({ id: "fix" + f.date, date: f.date, desc: "Correção de saldo (ajuste manual)", cat: "Ajuste", v: f.diffCents, fix: true });
+  rows.sort((x, y) => x.date.localeCompare(y.date) || (y.v > 0) - (x.v > 0));
+  const start = (a.openingBalanceCents || 0) - fixes.reduce((s, f) => s + f.diffCents, 0);
+  let bal = start;
+  for (const r of rows) r.bal = bal += r.v;
+  return { start, rows };
+}
+function statementHTML() {
+  if (!accounts.length) return "";
+  if (!accounts.some((a) => a.id === stmtAccount)) stmtAccount = accounts[0].id;
+  const k = stmtMonth || monthKey(today()), a = accounts.find((x) => x.id === stmtAccount),
+    { start, rows } = statementRows(a),
+    before = rows.filter((r) => r.date.slice(0, 7) < k),
+    inMonth = rows.filter((r) => r.date.slice(0, 7) === k),
+    open = before.length ? before[before.length - 1].bal : start,
+    ins = inMonth.filter((r) => r.v > 0).reduce((s, r) => s + r.v, 0),
+    outs = inMonth.filter((r) => r.v < 0).reduce((s, r) => s - r.v, 0),
+    close = open + ins - outs,
+    pending = transactions
+      .filter((t) => t.accountId === a.id && t.status !== "paid" && (t.type === "income" || t.type === "expense") && (t.status === "unpaid" ? (t.postponedTo || monthKey(t.dueDate)) : monthKey(t.dueDate || "")) === k)
+      .sort((x, y) => (x.dueDate || "").localeCompare(y.dueDate || ""));
+  return `<section class="card" style="margin-top:16px"><div class="section-head"><div><h2>Extrato</h2><div class="section-sub">Só o que você confirmou (Paguei / Recebi) entra no saldo. A data é a do pagamento.</div></div><div class="actions"><label class="period-filter">Conta<select id="stmt-account">${accounts.map((x) => `<option value="${x.id}" ${x.id === a.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label><div class="resumo-nav"><button class="icon-btn" data-stmt-month="-1" aria-label="Mês anterior">‹</button><strong>${invoiceLabel(k)}</strong><button class="icon-btn" data-stmt-month="1" aria-label="Próximo mês">›</button></div></div></div>
+<div class="card-summary stmt-sum"><div><span>Saldo no início do mês</span><strong>${money(open)}</strong></div><div><span>Entradas</span><strong class="positive">${money(ins)}</strong></div><div><span>Saídas</span><strong class="negative">${money(outs)}</strong></div><div><span>Saldo no fim do mês</span><strong>${money(close)}</strong></div></div>
+<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Valor</th><th>Saldo</th></tr></thead><tbody>${inMonth
+    .map((r) => `<tr${r.fix ? ' class="muted"' : ""}><td>${fmtDate(r.date)}</td><td><strong>${esc(r.desc)}</strong></td><td>${esc(r.cat)}</td><td class="money ${r.v < 0 ? "negative" : "positive"}">${r.v < 0 ? "−" : "+"}${money(Math.abs(r.v))}</td><td class="money ${r.bal < 0 ? "negative" : ""}">${money(r.bal)}</td></tr>`)
+    .join("") || `<tr><td colspan="5" class="empty">Nenhum lançamento confirmado em ${monthName(k)}.</td></tr>`}</tbody></table></div>
+${pending.length ? `<h2 style="font-size:15px;margin:16px 0 4px">Ainda não confirmados neste mês</h2><div class="section-sub">Não entram no saldo até você marcar Paguei / Recebi.</div><div class="list-stack">${pending.map((t) => `<div class="row-item"><div><div class="row-title">${esc(t.description)}</div><div class="row-meta">${typeLabel(t.type)} • ${fmtDate(t.dueDate)}${t.status === "unpaid" ? " • atrasada" : ""}</div></div><div class="actions"><strong class="money ${t.type === "income" ? "positive" : "negative"}">${t.type === "income" ? "+" : "−"}${money(t.amountCents)}</strong><button class="small-btn" data-pay-tx="${t.id}">${t.type === "income" ? "Recebi" : "Paguei"}</button></div></div>`).join("")}</div>` : ""}</section>`;
 }
 function bankLogo(bank) {
   const key = String(bank || "")
@@ -2200,6 +2241,9 @@ function backupHTML() {
   return `<section class="card" style="margin-bottom:16px"><h2>Resumo para análise</h2><p class="section-sub">Seus dados ficam criptografados e ninguém consegue lê-los no servidor, nem o Claude. Para pedir uma análise, copie este resumo e cole na conversa. Ele leva saldos, faturas, totais por categoria, maiores despesas do mês, FIES e metas. Não leva senhas, números de cartão nem a lista completa de lançamentos. Leia antes de colar.</p><div class="actions"><button class="btn btn-primary" id="copy-summary">Copiar resumo</button><button class="btn btn-quiet" id="show-summary">Ver o texto</button></div><textarea id="summary-text" class="hidden" readonly style="width:100%;height:260px;margin-top:12px;font:12px/1.5 monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--white);color:var(--ink)"></textarea></section><div class="grid two-col"><section class="card"><h2>Exportar backup</h2><p class="section-sub">Gera um arquivo JSON com todos os seus dados (sem criptografia). É o seu seguro se esquecer a senha do cofre: guarde em local seguro, fora do OneDrive da empresa. Para trazer os dados do PFS antigo, exporte lá e use Restaurar aqui.</p><button class="btn btn-primary" id="export-backup">⇩ Exportar backup JSON</button></section><section class="card"><h2>Restaurar backup</h2><p class="section-sub">A restauração substitui os registros atuais. Faça um backup antes de continuar.</p><input type="file" id="import-file" accept=".json,application/json"><button class="btn btn-danger" id="import-backup" style="margin-top:12px">Restaurar backup</button></section></div><div class="notice" style="margin-top:16px">Seus dados ficam criptografados na nuvem e no aparelho. Exporte um backup de vez em quando: se você esquecer a senha do cofre, só ele recupera os dados.</div>`;
 }
 function bindView() {
+  const sa = document.querySelector("#stmt-account");
+  if (sa) sa.onchange = () => { const y = window.scrollY; stmtAccount = sa.value; render(); window.scrollTo(0, y); };
+  document.querySelectorAll("[data-stmt-month]").forEach((b) => (b.onclick = () => { const y = window.scrollY; stmtMonth = shiftMonth(stmtMonth || monthKey(today()), Number(b.dataset.stmtMonth)); render(); window.scrollTo(0, y); }));
   bindBudgetMonths();
   if (currentView === "casa") bindCasa();
   document.querySelectorAll("[data-edit-account]").forEach(

@@ -296,3 +296,4 @@ details summary{cursor:pointer}
 .postpone-opts .check-label{align-items:flex-start;gap:10px}
 .postpone-opts small{color:var(--slate);font-weight:400}
 .postpone-sel{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;margin-left:28px}
+.stmt-sum{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:700px){.stmt-sum{grid-template-columns:1fr 1fr}}
