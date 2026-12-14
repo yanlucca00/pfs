@@ -2094,7 +2094,7 @@ function fiesHTML() {
   const monthOpts = Array.from({ length: 25 }, (_, i) => shiftMonth(cur, i)),
     totals = fiesPaymentTotals(),
     planMonths = Object.keys(byMonth).sort().slice(0, 6);
-  const head = `<div class="toolbar"><div class="section-sub">Parcelas vencidas e não pagas valem o valor de atraso. Em "Pagar em", escolha o mês em que vai pagar cada parcela: ela soma nas contas daquele mês. Programe várias no mesmo mês, se quiser.</div><div class="actions"><button class="btn btn-quiet" data-open="fies-gen-dialog">Gerar cronograma</button><button class="btn btn-quiet" data-open="fies-dialog">＋ Parcela avulsa</button></div></div>`;
+  const head = `<div class="toolbar"><div class="section-sub">Parcelas vencidas e não pagas valem o valor de atraso. Em "Pagar em", escolha o mês em que vai pagar cada parcela: ela soma nas contas daquele mês. Programe várias no mesmo mês, se quiser.</div><div class="actions"><button class="btn btn-quiet" data-open="fies-gen-dialog">Gerar cronograma</button><button class="btn btn-quiet" data-open="fies-dialog">＋ Parcela avulsa</button></div></div>` + planFiesNoticeHTML();
   if (!fies.length)
     return head + `<div class="card empty">Nenhuma parcela cadastrada. Toque em <strong>Gerar cronograma</strong> para criar as parcelas de uma vez.</div>`;
   const legacy = totals.difference > 0
@@ -2116,7 +2116,7 @@ function fiesHTML() {
             : fiesIsLate(x)
               ? '<span class="badge red">Atrasada</span>'
               : '<span class="badge yellow">A vencer</span>';
-        return `<tr><td>${esc(x.label)}</td><td>${fmtDate(x.dueDate)}</td><td class="money">${money(fiesAmount(x))}${!isPaid && x.customAmountCents ? '<div class="row-meta">valor ajustado</div>' : !isPaid && fiesIsLate(x) && x.lateAmountCents ? `<div class="row-meta">em dia: ${money(x.amountCents)}</div>` : ""}</td><td>${badge}</td><td>${isPaid ? "—" : `<select class="fies-sel ${!x.payMonth ? (fiesIsLate(x) ? "unset" : "ontime") : x.payMonth < monthKey(today()) ? "late" : "set"}" data-fies-month="${x.id}" aria-label="Mês de pagamento de ${esc(x.label)}"><option value="">${fiesIsLate(x) ? "Não programada" : "No vencimento"}</option>${x.payMonth && !monthOpts.includes(x.payMonth) ? `<option value="${x.payMonth}" selected>${invoiceLabel(x.payMonth)} (passou)</option>` : ""}${monthOpts.map((m) => `<option value="${m}" ${x.payMonth === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select>`}</td><td>${isPaid ? `<button class="small-btn" data-unpay-fies="${x.id}">Desfazer</button>` : `<div class="actions"><button class="small-btn" data-fies-pay="${x.id}">Paguei</button><button class="small-btn" data-fies-amount="${x.id}" title="Ajustar o valor desta parcela (juros)">Valor</button></div>`}</td></tr>`;
+        return `<tr><td>${esc(x.label)}</td><td>${fmtDate(x.dueDate)}</td><td class="money">${money(fiesAmount(x))}${!isPaid && x.customAmountCents ? '<div class="row-meta">valor ajustado</div>' : !isPaid && fiesIsLate(x) && x.lateAmountCents ? `<div class="row-meta">em dia: ${money(x.amountCents)}</div>` : ""}</td><td>${badge}</td><td>${isPaid ? "—" : `<select ${planDrivesFies() && fiesIsLate(x) ? 'disabled title="Programado pelo Plano"' : ""} class="fies-sel ${!x.payMonth ? (fiesIsLate(x) ? "unset" : "ontime") : x.payMonth < monthKey(today()) ? "late" : "set"}" data-fies-month="${x.id}" aria-label="Mês de pagamento de ${esc(x.label)}"><option value="">${fiesIsLate(x) ? "Não programada" : "No vencimento"}</option>${x.payMonth && !monthOpts.includes(x.payMonth) ? `<option value="${x.payMonth}" selected>${invoiceLabel(x.payMonth)} (passou)</option>` : ""}${monthOpts.map((m) => `<option value="${m}" ${x.payMonth === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select>`}</td><td>${isPaid ? `<button class="small-btn" data-unpay-fies="${x.id}">Desfazer</button>` : `<div class="actions"><button class="small-btn" data-fies-pay="${x.id}">Paguei</button><button class="small-btn" data-fies-amount="${x.id}" title="Ajustar o valor desta parcela (juros)">Valor</button></div>`}</td></tr>`;
       })
       .join("") || '<tr><td colspan="6" class="empty">Nenhuma parcela neste filtro.</td></tr>'
   }</tbody></table></div></section>`;
@@ -2640,6 +2640,7 @@ function bindView() {
       (b.onclick = async () => {
         const x = fies.find((y) => y.id === b.dataset.postponeFies);
         if (!x) return;
+        if (planDrivesFies() && fiesIsLate(x)) { toast("Parcela atrasada: a programação vem do Plano. Mude lá."); setView("plan"); return; }
         x.payMonth = shiftMonth(b.dataset.fromMonth || fiesMonth(x), 1);
         await put("fiesInstallments", x);
         await refresh();
@@ -3954,6 +3955,7 @@ async function bootApp() {
     await seed();
     await refresh();
     await migrateCategoriesV2();
+    await planSyncFies();
     loadAccentSetting();
     fillSelects();
     toggleTxFields();
@@ -3980,6 +3982,7 @@ document.querySelector("#view").addEventListener("click", (e) => {
 async function reloadFromCloud() {
   await refresh();
   await migrateCategoriesV2();
+  await planSyncFies();
   loadAccentSetting();
   fillSelects();
   render();

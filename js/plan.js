@@ -174,6 +174,7 @@ function bindPlan() {
     const p = planGet(), y = window.scrollY;
     await fn(p);
     await planSave(p);
+    await planSyncFies();
     render();
     window.scrollTo(0, y);
     if (msg) toast(msg);
@@ -182,6 +183,7 @@ function bindPlan() {
     const { p, errs } = planParse(q("#plan-text").value);
     if (!p.items.length) { q("#plan-errs").textContent = "Nenhum item reconhecido. Use: AAAA-MM | descrição | valor"; return; }
     await planSave(p);
+    await planSyncFies();
     render();
     toast(`Plano criado: ${p.items.length} itens${errs.length ? `, ${errs.length} linha(s) ignorada(s)` : ""}.`);
   };
@@ -211,4 +213,61 @@ function bindPlan() {
   }
   if (q("#plan-save-caps")) q("#plan-save-caps").onclick = () => keep((p) => { all("[data-plan-cap]").forEach((el) => (p.caps[el.dataset.planCap] = cents(el.value || "0"))); }, "Tetos salvos.");
   all("[data-plan-cap]").forEach((el) => (el.oninput = () => (el.value = el.value ? maskBRL(el.value) : "")));
+}
+/* V2.12: o Plano manda na programação do FIES atrasado. Itens "FIES atrasado" do plano (não concluídos)
+   definem quanto pagar em cada mês; as parcelas atrasadas em aberto são distribuídas nesses meses,
+   das mais antigas para as mais novas, sem passar do valor do mês. As que sobram ficam sem mês. */
+function planFiesTargets(p = planGet()) {
+  if (!p) return null;
+  const t = {}, cur = monthKey(today()), fid = planCatId("FIES");
+  let any = false;
+  for (const i of p.items) {
+    if (!(i.rule === "cat" && normName(i.cat || "") === "fies" && normName(i.text).includes("atrasad"))) continue;
+    any = true;
+    if (i.done || i.month < cur) continue;
+    t[i.month] = (t[i.month] || 0) + (i.amountCents || 0);
+  }
+  // O que já foi pago na categoria FIES no mês desconta do alvo (não programa de novo o que já saiu).
+  for (const m of Object.keys(t)) {
+    const paid = transactions.filter((x) => x.type === "expense" && x.categoryId === fid && x.status === "paid" && monthKey(planPaidDate(x)) === m).reduce((s, x) => s + x.amountCents, 0);
+    t[m] = Math.max(0, t[m] - paid);
+  }
+  return any ? t : null;
+}
+const planDrivesFies = () => !!planFiesTargets();
+function planFiesSchedule(targets) {
+  const late = fies.filter((x) => !fiesIsPaid(x) && fiesIsLate(x)).sort((a, b) => a.dueDate.localeCompare(b.dueDate)), out = new Map();
+  let idx = 0;
+  for (const m of Object.keys(targets).sort()) {
+    let sum = 0;
+    while (idx < late.length) {
+      const x = late[idx], v = fiesAmount(x) - fiesInstallmentPaidCents(x);
+      if (sum + v > targets[m] + 100) break; // tolerância de R$ 1
+      out.set(x.id, m);
+      sum += v;
+      idx++;
+    }
+  }
+  for (; idx < late.length; idx++) out.set(late[idx].id, null);
+  return out;
+}
+async function planSyncFies() {
+  const targets = planFiesTargets();
+  if (!targets) return false;
+  let changed = false;
+  for (const [id, m] of planFiesSchedule(targets)) {
+    const x = fies.find((y) => y.id === id);
+    if (x && (x.payMonth || null) !== m) {
+      await put("fiesInstallments", { ...x, payMonth: m, updatedAt: new Date().toISOString() });
+      changed = true;
+    }
+  }
+  if (changed) await refresh();
+  return changed;
+}
+function planFiesNoticeHTML() {
+  const t = planFiesTargets();
+  if (!t) return "";
+  const sched = planFiesSchedule(t), left = [...sched.values()].filter((m) => !m).length;
+  return `<div class="notice" style="margin-bottom:12px">A programação das parcelas atrasadas vem do <strong>Plano</strong>: ${Object.keys(t).sort().map((m) => `${invoiceLabel(m).slice(0, 3).toLowerCase()} ${money(t[m])}`).join(" • ")}. Para mudar, edite os itens "FIES atrasado" no plano.${left ? ` <strong>${left} parcela(s) atrasada(s) não cabem no plano</strong> e ficaram sem mês.` : ""} <button class="small-btn" data-goto="plan">Abrir o plano</button></div>`;
 }
