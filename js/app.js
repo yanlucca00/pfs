@@ -536,6 +536,7 @@ const pageTitles = {
   budget: "Orçamento",
   goals: "Metas financeiras",
   fies: "Quitação FIES",
+  plan: "Plano de recuperação",
   categories: "Categorias",
   backup: "Backup e dados",
 };
@@ -666,6 +667,7 @@ function render() {
   else if (currentView === "simulator") root.innerHTML = simulatorHTML();
   else if (currentView === "future") root.innerHTML = futureHTML();
   else if (currentView === "casa") root.innerHTML = casaHTML();
+  else if (currentView === "plan") root.innerHTML = planHTML();
   const alerts = document.querySelector("#budget-alerts");
   if (alerts) alerts.innerHTML = budgetAlertsHTML();
   labelTables(root);
@@ -758,7 +760,7 @@ function cardBudget(c, key) {
 }
 // Alerta do teto: aparece em todas as abas quando a fatura aberta passa de 80% ou 100% do teto.
 function budgetAlertsHTML() {
-  return cards
+  return planAlertsHTML() + cards
     .filter((c) => cardBudget(c, currentInvoiceKey(c)) > 0)
     .map((c) => {
       const inv = buildInvoice(c, currentInvoiceKey(c)),
@@ -2273,6 +2275,7 @@ function backupHTML() {
   return `<section class="card" style="margin-bottom:16px"><h2>Resumo para análise</h2><p class="section-sub">Seus dados ficam criptografados e ninguém consegue lê-los no servidor, nem o Claude. Para pedir uma análise, copie este resumo e cole na conversa. Ele leva saldos, faturas, totais por categoria, maiores despesas do mês, FIES e metas. Não leva senhas, números de cartão nem a lista completa de lançamentos. Leia antes de colar.</p><div class="actions"><button class="btn btn-primary" id="copy-summary">Copiar resumo</button><button class="btn btn-quiet" id="show-summary">Ver o texto</button></div><textarea id="summary-text" class="hidden" readonly style="width:100%;height:260px;margin-top:12px;font:12px/1.5 monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--white);color:var(--ink)"></textarea></section><div class="grid two-col"><section class="card"><h2>Exportar backup</h2><p class="section-sub">Gera um arquivo JSON com todos os seus dados (sem criptografia). É o seu seguro se esquecer a senha do cofre: guarde em local seguro, fora do OneDrive da empresa. Para trazer os dados do PFS antigo, exporte lá e use Restaurar aqui.</p><button class="btn btn-primary" id="export-backup">⇩ Exportar backup JSON</button></section><section class="card"><h2>Restaurar backup</h2><p class="section-sub">A restauração substitui os registros atuais. Faça um backup antes de continuar.</p><input type="file" id="import-file" accept=".json,application/json"><button class="btn btn-danger" id="import-backup" style="margin-top:12px">Restaurar backup</button></section></div><div class="notice" style="margin-top:16px">Seus dados ficam criptografados na nuvem e no aparelho. Exporte um backup de vez em quando: se você esquecer a senha do cofre, só ele recupera os dados.</div>`;
 }
 function bindView() {
+  if (currentView === "plan") bindPlan();
   const rm = document.querySelector("#recat-month");
   if (rm) rm.onchange = () => { recatMonth = rm.value; render(); };
   document.querySelectorAll("[data-recat]").forEach((sel) => (sel.onchange = async () => {
