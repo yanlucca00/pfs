@@ -297,3 +297,12 @@ details summary{cursor:pointer}
 .postpone-opts small{color:var(--slate);font-weight:400}
 .postpone-sel{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;margin-left:28px}
 .stmt-sum{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:700px){.stmt-sum{grid-template-columns:1fr 1fr}}
+
+.ess-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ess-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:14px}
+.ess-col h3{font-size:14px;margin:0 0 2px;display:flex;justify-content:space-between}
+.ess-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+.ess-tag{border:1px solid var(--line);background:var(--yellow-soft);color:#7a5d00;border-radius:999px;font-size:11px;font-weight:600;padding:2px 8px;cursor:pointer}
+.ess-tag.on{background:var(--green-soft);color:#2f6b23;border-color:var(--green)}
+:root[data-theme="dark"] .ess-tag{color:#ffe68a}:root[data-theme="dark"] .ess-tag.on{color:#b6e3a8}
+@media(max-width:900px){.ess-kpis{grid-template-columns:1fr 1fr}.ess-grid{grid-template-columns:1fr}}

@@ -1485,7 +1485,7 @@ function spendingHTML() {
     otherPct = catTotal ? (other / catTotal) * 100 : 0;
   return `<div class="toolbar"><div><div class="section-sub">Distribuição das despesas por categoria e forma de pagamento.</div></div><div class="actions"><label class="period-filter">Mês<select id="spending-m">${Array.from({ length: 12 }, (_, i) => pad2(i + 1))
     .map((m) => `<option value="${m}" ${m === key.slice(5, 7) ? "selected" : ""}>${new Date(2020, Number(m) - 1, 1).toLocaleDateString("pt-BR", { month: "long" })}</option>`)
-    .join("")}</select></label><label class="period-filter">Ano<select id="spending-y">${years.map((y) => `<option value="${y}" ${y === key.slice(0, 4) ? "selected" : ""}>${y}</option>`).join("")}</select></label><label class="period-filter">Categoria<select id="spending-cat">${expenseCats.map((c) => `<option value="${c.id}" ${c.id === selectedSpendingCategoryId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div></div>
+    .join("")}</select></label><label class="period-filter">Ano<select id="spending-y">${years.map((y) => `<option value="${y}" ${y === key.slice(0, 4) ? "selected" : ""}>${y}</option>`).join("")}</select></label><label class="period-filter">Categoria<select id="spending-cat">${expenseCats.map((c) => `<option value="${c.id}" ${c.id === selectedSpendingCategoryId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div></div>${essentialsHTML(key, rows)}
  <div class="spending-layout"><section class="card spending-card"><div class="section-head"><div><h2>Despesas por categoria</h2><div class="section-sub">${monthName(key)}</div></div></div>${total ? `<div class="donut-and-legend"><div class="donut-wrap"><svg class="donut-chart" viewBox="0 0 220 220" role="img" aria-label="Gráfico de rosca das despesas por categoria">${slices}<circle cx="110" cy="110" r="54" style="fill:var(--white)"/><text x="110" y="105" text-anchor="middle" class="donut-total-label">Total</text><text x="110" y="128" text-anchor="middle" class="donut-total">${money(total)}</text></svg></div><div class="category-legend">${totals.map((c, i) => `<button class="legend-item${c.id === selectedSpendingCategoryId ? " active" : ""}" data-spending-cat="${c.id}"><span class="legend-dot" style="background:${chartColor(c.id)}"></span><span class="legend-name">${esc(c.name)}</span><span class="legend-value">${money(c.value)}</span><span class="legend-percent">${((c.value / total) * 100).toFixed(1).replace(".", ",")}%</span></button>`).join("")}</div></div>` : `<div class="empty">Sem despesas registradas nesta competência.</div>`}</section>
  <section class="card spending-card"><div class="section-head"><div><h2>Detalhe da categoria</h2><div class="section-sub">${selected ? esc(selected.name) : "Selecione uma categoria"}</div></div></div>${selected ? `<div class="selected-total">${money(catTotal)}<span> total no período</span></div><div class="split-bar" role="img" aria-label="${cardPct.toFixed(1)} por cento no cartão e ${otherPct.toFixed(1)} por cento por outras formas"><span class="split-card" style="width:${cardPct}%;background:${chartColor(selected.id)}"></span><span class="split-other" style="width:${otherPct}%;background:${chartColor(selected.id)};opacity:.48"></span></div><div class="payment-breakdown"><div class="payment-row"><span><i class="legend-dot card-dot" style="background:${chartColor(selected.id)}"></i>Cartão de crédito</span><strong>${money(card)} <small>${cardPct.toFixed(1).replace(".", ",")}%</small></strong></div><div class="payment-row"><span><i class="legend-dot other-dot" style="background:${chartColor(selected.id)};opacity:.48"></i>Outras formas</span><strong>${money(other)} <small>${otherPct.toFixed(1).replace(".", ",")}%</small></strong></div></div><div class="section-sub spending-help">Percentuais calculados sobre o total desta categoria no período selecionado.</div>${catRows.length ? `<h2 style="font-size:15px;margin:16px 0 6px">Lançamentos de ${esc(selected.name)}</h2><div class="list-stack cat-tx-list">${[...catRows].sort((a, b) => b.amountCents - a.amountCents).map((t) => `<div class="row-item"><div><div class="row-title">${esc(t.description)}</div><div class="row-meta">${fmtDate(t.entryDate || t.dueDate)} • ${t.paymentMethod === "card" ? "Cartão " + esc(cards.find((c) => c.id === t.cardId)?.name || "") : "Conta"}</div></div><strong class="money">${money(t.amountCents)}</strong></div>`).join("")}</div>` : ""}` : `<div class="empty">Clique em uma categoria do gráfico para ver o detalhamento.</div>`}</section></div>${cardShareHTML(key, rows, totals, total)}`;
 }
@@ -1560,6 +1560,38 @@ function txFilterBar(kind, items) {
   return `<div class="dashboard-filter-grid tx-filters${kind === "card" ? " six" : " five"}">${cardSel}${catSel}<label>Situação<select data-txf="${kind}|status">${statuses.map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label>${monthLabel}<select data-txf="${kind}|month"><option value="all">Todos</option>${Array.from({ length: 12 }, (_, i) => pad2(i + 1)).map((m) => `<option value="${m}" ${f.month === m ? "selected" : ""}>${new Date(2020, Number(m) - 1, 1).toLocaleDateString("pt-BR", { month: "long" })}</option>`).join("")}</select></label><label>Ano<select data-txf="${kind}|year"><option value="all">Todos</option>${years.map((y) => `<option value="${y}" ${f.year === y ? "selected" : ""}>${y}</option>`).join("")}</select></label><label>&nbsp;<button class="small-btn" data-txf-clear="${kind}" ${f.status === "all" && f.month === "all" && f.year === "all" && (!f.card || f.card === "all") && (!f.cat || f.cat === "all") ? "disabled" : ""}>Limpar filtros</button></label></div>`;
 }
 // V1.5.2: quanto do total de despesas do mês é cartão de crédito.
+// V2.9: fixos x variáveis x cartão, e essencial x cortável (marcado por categoria).
+const ESSENTIAL_DEFAULT = ["moradia", "alimentacao", "saude", "transporte", "financeiro", "fies", "educacao", "contas", "mercado"];
+const normName = (s) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
+function isEssentialCat(id) {
+  const c = categories.find((x) => x.id === id);
+  if (!c) return false;
+  if (typeof c.essential === "boolean") return c.essential;
+  return ESSENTIAL_DEFAULT.includes(normName(c.name));
+}
+function essentialsHTML(key, rows) {
+  const groups = [
+    { k: "fixed", title: "Gastos fixos", sub: "Contas que se repetem, pagas pela conta", list: rows.filter((t) => t.paymentMethod !== "card" && isFixed(t)) },
+    { k: "var", title: "Gastos variáveis", sub: "Débito, pix e boleto que não se repetem", list: rows.filter((t) => t.paymentMethod !== "card" && !isFixed(t)) },
+    { k: "card", title: "Cartão de crédito", sub: "Tudo o que cai na fatura deste mês", list: rows.filter((t) => t.paymentMethod === "card") },
+  ];
+  const sum = (l) => l.reduce((s, t) => s + t.amountCents, 0),
+    total = sum(rows),
+    ess = sum(rows.filter((t) => isEssentialCat(t.categoryId))),
+    cut = total - ess,
+    locked = (t) => (t.installmentNumber || 1) > 1 || (t.generatedFromCard && t.installments > 1) || isFixed(t),
+    cuttable = rows.filter((t) => !isEssentialCat(t.categoryId)).sort((a, b) => b.amountCents - a.amountCents),
+    pct = (v) => (total ? Math.round((v / total) * 100) : 0) + "%";
+  const catBlock = (list) => {
+    const by = {};
+    for (const t of list) by[t.categoryId] = (by[t.categoryId] || 0) + t.amountCents;
+    return Object.entries(by).sort((a, b) => b[1] - a[1]).map(([id, v]) => `<div class="ess-row"><span>${esc(categoryName(id))}</span><button class="ess-tag ${isEssentialCat(id) ? "on" : ""}" data-ess-cat="${id}" title="Clique para trocar">${isEssentialCat(id) ? "Essencial" : "Cortável"}</button><strong class="money">${money(v)}</strong></div>`).join("") || '<div class="empty">Nada neste mês.</div>';
+  };
+  return `<section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Fixos, variáveis e cartão</h2><div class="section-sub">${monthName(key)} • clique em "Essencial" / "Cortável" para reclassificar a categoria (vale para todos os meses).</div></div></div>
+<div class="grid kpis ess-kpis">${groups.map((g) => `<div class="card kpi"><div class="kpi-label">${g.title}</div><div class="kpi-value">${money(sum(g.list))}</div><div class="kpi-foot">${pct(sum(g.list))} das despesas</div></div>`).join("")}<div class="card kpi"><div class="kpi-label">Essencial</div><div class="kpi-value">${money(ess)}</div><div class="kpi-foot">essencial ${pct(ess)} • cortável <strong>${money(cut)}</strong> (${pct(cut)})</div></div></div>
+<div class="ess-grid">${groups.map((g) => `<div class="ess-col"><h3>${g.title} <span class="muted">${money(sum(g.list))}</span></h3><div class="section-sub">${g.sub}</div>${catBlock(g.list)}</div>`).join("")}</div>
+${cuttable.length ? `<h2 style="font-size:15px;margin:18px 0 4px">Onde dá para cortar</h2><div class="section-sub">Gastos de categorias cortáveis, do maior para o menor. Parcelas e contas fixas já estão contratadas: cortar só vale para os próximos meses (cancelar a assinatura, não fazer a próxima compra).</div><div class="list-stack">${cuttable.slice(0, 12).map((t) => `<div class="row-item"><div><div class="row-title">${esc(t.description)}</div><div class="row-meta">${esc(categoryName(t.categoryId))} • ${t.paymentMethod === "card" ? "Cartão" : isFixed(t) ? "Fixa" : "Variável"}${locked(t) ? " • já comprometido" : " • dá para evitar"}</div></div><strong class="money">${money(t.amountCents)}</strong></div>`).join("")}</div>` : ""}</section>`;
+}
 function cardShareHTML(key, rows, totals, total) {
   if (!total) return "";
   const CARD = "#B14F5B", OTHER = "#9AA6B2",
@@ -2241,6 +2273,15 @@ function backupHTML() {
   return `<section class="card" style="margin-bottom:16px"><h2>Resumo para análise</h2><p class="section-sub">Seus dados ficam criptografados e ninguém consegue lê-los no servidor, nem o Claude. Para pedir uma análise, copie este resumo e cole na conversa. Ele leva saldos, faturas, totais por categoria, maiores despesas do mês, FIES e metas. Não leva senhas, números de cartão nem a lista completa de lançamentos. Leia antes de colar.</p><div class="actions"><button class="btn btn-primary" id="copy-summary">Copiar resumo</button><button class="btn btn-quiet" id="show-summary">Ver o texto</button></div><textarea id="summary-text" class="hidden" readonly style="width:100%;height:260px;margin-top:12px;font:12px/1.5 monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--white);color:var(--ink)"></textarea></section><div class="grid two-col"><section class="card"><h2>Exportar backup</h2><p class="section-sub">Gera um arquivo JSON com todos os seus dados (sem criptografia). É o seu seguro se esquecer a senha do cofre: guarde em local seguro, fora do OneDrive da empresa. Para trazer os dados do PFS antigo, exporte lá e use Restaurar aqui.</p><button class="btn btn-primary" id="export-backup">⇩ Exportar backup JSON</button></section><section class="card"><h2>Restaurar backup</h2><p class="section-sub">A restauração substitui os registros atuais. Faça um backup antes de continuar.</p><input type="file" id="import-file" accept=".json,application/json"><button class="btn btn-danger" id="import-backup" style="margin-top:12px">Restaurar backup</button></section></div><div class="notice" style="margin-top:16px">Seus dados ficam criptografados na nuvem e no aparelho. Exporte um backup de vez em quando: se você esquecer a senha do cofre, só ele recupera os dados.</div>`;
 }
 function bindView() {
+  document.querySelectorAll("[data-ess-cat]").forEach((b) => (b.onclick = async () => {
+    const c = categories.find((x) => x.id === b.dataset.essCat);
+    if (!c) return;
+    const y = window.scrollY;
+    await put("categories", { ...c, essential: !isEssentialCat(c.id), updatedAt: new Date().toISOString() });
+    await refresh();
+    render();
+    window.scrollTo(0, y);
+  }));
   const sa = document.querySelector("#stmt-account");
   if (sa) sa.onchange = () => { const y = window.scrollY; stmtAccount = sa.value; render(); window.scrollTo(0, y); };
   document.querySelectorAll("[data-stmt-month]").forEach((b) => (b.onclick = () => { const y = window.scrollY; stmtMonth = shiftMonth(stmtMonth || monthKey(today()), Number(b.dataset.stmtMonth)); render(); window.scrollTo(0, y); }));
