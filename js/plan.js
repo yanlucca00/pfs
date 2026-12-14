@@ -117,7 +117,7 @@ function planCapRows(p, key) {
   }
   return out;
 }
-let planCapMonth = null, planEditId = null;
+let planCapMonth = null, planEditId = null, planShowDone = false;
 function planAlertsHTML() {
   const p = planGet();
   if (!p) return "";
@@ -137,7 +137,7 @@ function planHTML() {
   const txOpts = (it) => {
     const lo = shiftMonth(it.month, -1), hi = shiftMonth(it.month, 1);
     return transactions
-      .filter((t) => t.type === "expense" && t.paymentMethod !== "card" && monthKey(t.dueDate || t.entryDate) >= lo && monthKey(t.dueDate || t.entryDate) <= hi)
+      .filter((t) => t.type === "expense" && t.paymentMethod !== "card" && (t.status !== "paid" || t.id === it.txId) && monthKey(t.dueDate || t.entryDate) >= lo && monthKey(t.dueDate || t.entryDate) <= hi)
       .sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""))
       .map((t) => `<option value="${t.id}" ${it.txId === t.id ? "selected" : ""}>${esc(fmtDate(t.dueDate || t.entryDate).slice(0, 5))} ${esc(t.description)} • ${money(t.amountCents)}</option>`)
       .join("");
@@ -145,18 +145,18 @@ function planHTML() {
   const edit = p.items.find((i) => i.id === planEditId);
   const timeline = months
     .map((m) => {
-      const its = states.filter((x) => x.i.month === m), cash = planCashAt(m), plan = (p.cash || {})[m];
+      const its = states.filter((x) => x.i.month === m && (planShowDone || x.st.s !== "done")), doneHere = states.filter((x) => x.i.month === m && x.st.s === "done").length, cash = planCashAt(m), plan = (p.cash || {})[m];
       const diff = plan !== undefined ? cash.v - plan : null;
       return `<div class="plan-month${m === cur ? " now" : ""}${m < cur ? " past" : ""}"><div class="plan-head"><h3>${invoiceLabel(m)}${m === cur ? ' <span class="badge yellow">agora</span>' : ""}</h3><div class="plan-cash"><span>Caixa no fim do mês</span><span>plano <strong class="money">${plan !== undefined ? money(plan) : "—"}</strong></span><span>${cash.label} <strong class="money ${diff !== null && diff < 0 ? "negative" : ""}">${money(cash.v)}</strong>${diff !== null ? ` <em class="${diff < 0 ? "negative" : "positive"}">${diff < 0 ? "−" : "+"}${money(Math.abs(diff))}</em>` : ""}</span></div></div>
 <ul class="plan-list">${its
         .map(({ i, st }) => `<li class="plan-item ${st.s}"><button class="plan-check" data-plan-done="${i.id}" title="${i.done ? "Desmarcar" : "Marcar como feito"}">${ico[st.s]}</button><div class="plan-body"><div><strong>${esc(i.text)}</strong>${i.amountCents ? ` <span class="money">${money(i.amountCents)}</span>` : ""}</div><div class="row-meta">${esc(st.why)}${i.rule ? "" : ""}</div>${i.rule === "freeze" || i.rule === "invoices" ? "" : `<select class="plan-link" data-plan-link="${i.id}"><option value="">${i.rule === "cat" ? `Automático: pagamentos em ${esc(i.cat)} no mês` : "Vincular a um lançamento…"}</option>${txOpts(i)}</select>`}</div><div class="actions"><button class="small-btn" data-plan-edit="${i.id}">Editar</button><button class="small-btn btn-danger" data-plan-del="${i.id}">Remover</button></div></li>`)
-        .join("") || '<li class="row-meta">Sem itens neste mês.</li>'}</ul></div>`;
+        .join("") || `<li class="row-meta">${doneHere ? "Tudo concluído neste mês." : "Sem itens neste mês."}</li>`}</ul>${!planShowDone && doneHere ? `<div class="row-meta" style="margin-top:6px">✓ ${doneHere} concluído(s) oculto(s)</div>` : ""}</div>`;
     })
     .join("");
   const capKey = planCapMonth || cur, capRows = planCapRows(p, capKey), capTotal = capRows.reduce((s, r) => s + r.cap, 0), spentTotal = capRows.reduce((s, r) => s + r.spent, 0);
   const capMonths = Array.from({ length: 12 }, (_, k) => shiftMonth("2026-12", k));
   return `<section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Plano de recuperação <span class="badge ${done === p.items.length ? "green" : "gray"}">${done}/${p.items.length}</span></h2><div class="section-sub">Os itens se marcam sozinhos pelos lançamentos quando há um vinculado (pago = feito), pelos pagamentos de FIES no mês, pelas faturas pagas e pelo congelamento do cartão. Os demais você marca no círculo. Vermelho = mês passou sem cumprir.</div></div></div>
-<div class="plan-progress"><div style="width:${p.items.length ? (done / p.items.length) * 100 : 0}%"></div></div></section>
+<div class="plan-progress"><div style="width:${p.items.length ? (done / p.items.length) * 100 : 0}%"></div></div><label class="row-meta" style="display:inline-flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="plan-show-done" ${planShowDone ? "checked" : ""}> Mostrar concluídos (${done})</label></section>
 <div class="plan-timeline">${timeline}</div>
 <section class="card" style="margin-top:16px"><h2>${edit ? "Editar item" : "Adicionar item"}</h2><form id="plan-form" class="form-grid" style="margin-top:10px"><label>Mês<select name="month">${capMonths.concat(months).filter((v, i, a) => a.indexOf(v) === i).sort().map((m) => `<option value="${m}" ${(edit ? edit.month : cur) === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select></label><label class="wide">Descrição<input name="text" required value="${edit ? esc(edit.text) : ""}"></label><label>Valor (R$)<input name="amount" inputmode="numeric" data-money placeholder="0,00" value="${edit && edit.amountCents ? maskBRL(String(edit.amountCents)) : ""}"></label><label>Caixa previsto do mês (R$)<input name="cash" inputmode="numeric" data-money placeholder="opcional" value=""></label><div class="actions wide"><button class="btn btn-primary">${edit ? "Salvar" : "Adicionar"}</button>${edit ? '<button type="button" class="btn btn-quiet" id="plan-cancel">Cancelar</button>' : ""}</div></form><p class="row-meta">O campo "Caixa previsto" muda o valor do plano para o mês escolhido (deixe vazio para manter).</p></section>
 <section class="card" style="margin-top:16px"><div class="section-head"><div><h2>Teto do variável por mês</h2><div class="section-sub">Gasto do mês por categoria (débito e cartão) contra o teto do plano. ${p.cutUntil ? `As cortáveis ficam com teto zero até ${invoiceLabel(p.cutUntil)} (nome limpo).` : ""} Passou do teto, aparece um alerta no topo de todas as abas.</div></div><label class="period-filter">Mês<select id="plan-cap-month">${capMonths.map((m) => `<option value="${m}" ${capKey === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select></label></div>
@@ -189,6 +189,7 @@ function bindPlan() {
   all("[data-plan-link]").forEach((s) => (s.onchange = () => keep((p) => { const i = p.items.find((x) => x.id === s.dataset.planLink); i.txId = s.value || null; }, s.value ? "Item vinculado ao lançamento." : "Vínculo removido.")));
   all("[data-plan-edit]").forEach((b) => (b.onclick = () => { planEditId = b.dataset.planEdit; render(); q("#plan-form").scrollIntoView({ behavior: "smooth", block: "center" }); }));
   all("[data-plan-del]").forEach((b) => (b.onclick = () => { if (confirm("Remover este item do plano?")) keep((p) => { p.items = p.items.filter((x) => x.id !== b.dataset.planDel); }, "Item removido."); }));
+  if (q("#plan-show-done")) q("#plan-show-done").onchange = (e) => { planShowDone = e.target.checked; const y = window.scrollY; render(); window.scrollTo(0, y); };
   if (q("#plan-cancel")) q("#plan-cancel").onclick = () => { planEditId = null; render(); };
   if (q("#plan-cap-month")) q("#plan-cap-month").onchange = (e) => { planCapMonth = e.target.value; render(); };
   const f = q("#plan-form");
