@@ -137,7 +137,7 @@ function planHTML() {
   const txOpts = (it) => {
     const lo = shiftMonth(it.month, -1), hi = shiftMonth(it.month, 1);
     return transactions
-      .filter((t) => t.type === "expense" && !(t.installments > 1 && !t.generatedFromCard) && monthKey(t.dueDate || t.entryDate) >= lo && monthKey(t.dueDate || t.entryDate) <= hi)
+      .filter((t) => t.type === "expense" && t.paymentMethod !== "card" && monthKey(t.dueDate || t.entryDate) >= lo && monthKey(t.dueDate || t.entryDate) <= hi)
       .sort((a, b) => (a.dueDate || "").localeCompare(b.dueDate || ""))
       .map((t) => `<option value="${t.id}" ${it.txId === t.id ? "selected" : ""}>${esc(fmtDate(t.dueDate || t.entryDate).slice(0, 5))} ${esc(t.description)} • ${money(t.amountCents)}</option>`)
       .join("");
