@@ -3883,6 +3883,7 @@ const CATS_V2 = [
   ["cat-v2-delivery", "Delivery/Restaurante", false],
   ["cat-v2-cuidados", "Cuidados pessoais", true],
   ["cat-v2-roupas", "Roupas", false],
+  ["cat-v2-compras-pessoais", "Compras pessoais", false],
   ["cat-v2-presentes", "Presentes", false],
   ["cat-v2-lazer", "Lazer", false],
   ["cat-v2-contas-casa", "Contas da casa", true],
