@@ -852,7 +852,7 @@ function topCategories(type = "expense", limit = 6) {
     count = {};
   for (const t of transactions)
     if (t.type === type && t.categoryId && (t.entryDate || "") >= since && !t.generatedFromCard && !t.recurrenceId) count[t.categoryId] = (count[t.categoryId] || 0) + 1;
-  const ranked = categories.filter((c) => c.active && c.type === type).sort((a, b) => (count[b.id] || 0) - (count[a.id] || 0) || a.name.localeCompare(b.name, "pt-BR"));
+  const ranked = categories.filter((c) => c.active && !c.legacy && c.type === type).sort((a, b) => (count[b.id] || 0) - (count[a.id] || 0) || a.name.localeCompare(b.name, "pt-BR"));
   return ranked.slice(0, limit);
 }
 const quickState = { method: "card", cardId: null, accountId: null, categoryId: null, paid: true };
@@ -881,7 +881,7 @@ function renderQuickChips() {
   const top = topCategories();
   if (quickState.categoryId && !top.some((c) => c.id === quickState.categoryId)) top.push(categories.find((c) => c.id === quickState.categoryId));
   dlg.querySelector("#quick-cats").innerHTML = top.map((c) => chip("data-q-cat", c.id, c.name, quickState.categoryId === c.id)).join("") +
-    `<select id="quick-cat-more" class="chip-select"><option value="">Outra…</option>${categories.filter((c) => c.active && c.type === "expense").map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>`;
+    `<select id="quick-cat-more" class="chip-select"><option value="">Outra…</option>${categories.filter((c) => c.active && !c.legacy && c.type === "expense").map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>`;
   dlg.querySelector("#quick-paid-row").classList.toggle("hidden", quickState.method !== "account");
   dlg.querySelector("#quick-paid").checked = quickState.paid;
   dlg.querySelectorAll("[data-q-card]").forEach((b) => (b.onclick = () => { quickState.method = "card"; quickState.cardId = b.dataset.qCard; renderQuickChips(); }));
@@ -1062,7 +1062,7 @@ function bindInlineEdit() {
       if (td.querySelector("select")) return;
       const t = transactions.find((x) => x.id === td.dataset.inlineCat);
       if (!t) return;
-      td.innerHTML = `<select class="inline-input">${categories.filter((c) => c.active && c.type === t.type).map((c) => `<option value="${c.id}" ${c.id === t.categoryId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>`;
+      td.innerHTML = `<select class="inline-input">${categories.filter((c) => c.active && c.type === t.type && (!c.legacy || c.id === t.categoryId)).map((c) => `<option value="${c.id}" ${c.id === t.categoryId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>`;
       const sel = td.querySelector("select");
       sel.focus();
       let done = false;
@@ -2191,11 +2191,11 @@ async function saveFiesGen(e) {
   render();
 }
 function categoriesHTML() {
-  return `<section class="card"><h2>Resumo por categoria</h2><div class="section-sub">Selecione uma categoria para ver receitas/despesas registradas no mês e no ano atual.</div><div class="category-chips" style="margin-top:16px">${categories
+  return recatHTML() + `<section class="card"><h2>Resumo por categoria</h2><div class="section-sub">Selecione uma categoria para ver receitas/despesas registradas no mês e no ano atual.</div><div class="category-chips" style="margin-top:16px">${categories
     .filter((c) => c.active)
     .map(
       (c) =>
-        `<button class="chip" data-category="${c.id}">${esc(c.name)} <span class="muted">· ${c.type === "income" ? "Receita" : "Despesa"}</span></button>`,
+        `<button class="chip" data-category="${c.id}">${esc(c.name)} <span class="muted">· ${c.type === "income" ? "Receita" : c.legacy ? "antiga" : isEssentialCat(c.id) ? "Essencial" : "Cortável"}</span></button>`,
     )
     .join(
       "",
@@ -2273,6 +2273,19 @@ function backupHTML() {
   return `<section class="card" style="margin-bottom:16px"><h2>Resumo para análise</h2><p class="section-sub">Seus dados ficam criptografados e ninguém consegue lê-los no servidor, nem o Claude. Para pedir uma análise, copie este resumo e cole na conversa. Ele leva saldos, faturas, totais por categoria, maiores despesas do mês, FIES e metas. Não leva senhas, números de cartão nem a lista completa de lançamentos. Leia antes de colar.</p><div class="actions"><button class="btn btn-primary" id="copy-summary">Copiar resumo</button><button class="btn btn-quiet" id="show-summary">Ver o texto</button></div><textarea id="summary-text" class="hidden" readonly style="width:100%;height:260px;margin-top:12px;font:12px/1.5 monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--white);color:var(--ink)"></textarea></section><div class="grid two-col"><section class="card"><h2>Exportar backup</h2><p class="section-sub">Gera um arquivo JSON com todos os seus dados (sem criptografia). É o seu seguro se esquecer a senha do cofre: guarde em local seguro, fora do OneDrive da empresa. Para trazer os dados do PFS antigo, exporte lá e use Restaurar aqui.</p><button class="btn btn-primary" id="export-backup">⇩ Exportar backup JSON</button></section><section class="card"><h2>Restaurar backup</h2><p class="section-sub">A restauração substitui os registros atuais. Faça um backup antes de continuar.</p><input type="file" id="import-file" accept=".json,application/json"><button class="btn btn-danger" id="import-backup" style="margin-top:12px">Restaurar backup</button></section></div><div class="notice" style="margin-top:16px">Seus dados ficam criptografados na nuvem e no aparelho. Exporte um backup de vez em quando: se você esquecer a senha do cofre, só ele recupera os dados.</div>`;
 }
 function bindView() {
+  const rm = document.querySelector("#recat-month");
+  if (rm) rm.onchange = () => { recatMonth = rm.value; render(); };
+  document.querySelectorAll("[data-recat]").forEach((sel) => (sel.onchange = async () => {
+    const t = transactions.find((x) => x.id === sel.dataset.recat);
+    if (!t || !sel.value) return;
+    const y = window.scrollY, n = await recategorize(t, sel.value);
+    await refresh();
+    await migrateCategoriesV2();
+    fillSelects();
+    render();
+    window.scrollTo(0, y);
+    toast(`${t.description} → ${categoryName(sel.value)}${n > 1 ? ` (${n} lançamentos)` : ""}`);
+  }));
   document.querySelectorAll("[data-ess-cat]").forEach((b) => (b.onclick = async () => {
     const c = categories.find((x) => x.id === b.dataset.essCat);
     if (!c) return;
@@ -3163,7 +3176,8 @@ function fillSelects() {
   cat.innerHTML =
     '<option value="">Selecione a categoria</option>' +
     categories
-      .filter((c) => c.active && c.type === type)
+      .filter((c) => c.active && !c.legacy && c.type === type)
+      .sort((x, y) => x.name.localeCompare(y.name, "pt-BR"))
       .map((c) => `<option value="${c.id}">${esc(c.name)}</option>`)
       .join("");
   cat.required = true;
@@ -3862,12 +3876,80 @@ function renderAccentGrid() {
     }
   });
 })();
+// V2.10: categorias separadas em essencial x cortável. As antigas que misturavam os dois viram "legado":
+// continuam visíveis com seus lançamentos, mas somem da escolha; quando ficam vazias, são desativadas.
+const CATS_V2 = [
+  ["cat-v2-mercado", "Mercado", true],
+  ["cat-v2-delivery", "Delivery/Restaurante", false],
+  ["cat-v2-cuidados", "Cuidados pessoais", true],
+  ["cat-v2-roupas", "Roupas", false],
+  ["cat-v2-presentes", "Presentes", false],
+  ["cat-v2-lazer", "Lazer", false],
+  ["cat-v2-contas-casa", "Contas da casa", true],
+  ["cat-v2-itens-casa", "Itens para casa", false],
+  ["cat-v2-remedios", "Remédios", true],
+  ["cat-v2-consultas", "Consultas/Terapia", true],
+];
+const CATS_LEGACY = ["alimentacao", "pessoal", "moradia", "saude", "outros"];
+const CATS_FLAGS = { transporte: true, financeiro: true, fies: true, metas: true, assinaturas: false, viagens: false };
+async function migrateCategoriesV2() {
+  let changed = false;
+  for (const [id, name, essential] of CATS_V2) {
+    if (categories.some((c) => c.id === id || (c.type === "expense" && normName(c.name) === normName(name) && !c.legacy))) continue;
+    await put("categories", { id, name, type: "expense", active: true, essential, createdAt: new Date().toISOString() });
+    changed = true;
+  }
+  const done = MEM.settings && MEM.settings.get("migration_cats_v2");
+  for (const c of categories) {
+    if (c.type !== "expense") continue;
+    const n = normName(c.name), upd = {};
+    if (!done && CATS_LEGACY.includes(n) && !c.legacy) upd.legacy = true;
+    if (!done && n in CATS_FLAGS && typeof c.essential !== "boolean") upd.essential = CATS_FLAGS[n];
+    // Categoria antiga só aparece enquanto tiver lançamentos.
+    if (c.legacy || upd.legacy) {
+      const used = transactions.some((t) => t.categoryId === c.id);
+      if (c.active !== used) upd.active = used;
+    }
+    if (Object.keys(upd).length) { await put("categories", { ...c, ...upd, updatedAt: new Date().toISOString() }); changed = true; }
+  }
+  if (!done) { await put("settings", { id: "migration_cats_v2", at: new Date().toISOString() }); changed = true; }
+  if (changed) await refresh();
+}
+// Muda a categoria do lançamento e da "família": todas as parcelas da compra ou todos os meses da conta fixa.
+async function recategorize(t, catId) {
+  const fam = new Set([t.id]);
+  const root = t.parentId || t.recurrenceId || t.id;
+  fam.add(root);
+  for (const x of transactions) if (x.parentId === root || x.recurrenceId === root) fam.add(x.id);
+  for (const id of fam) {
+    const x = transactions.find((y) => y.id === id);
+    if (x && x.categoryId !== catId) await put("transactions", { ...x, categoryId: catId, updatedAt: new Date().toISOString() });
+  }
+  return fam.size;
+}
+let recatMonth = "all";
+function recatHTML() {
+  const legacyIds = new Set(categories.filter((c) => c.legacy && c.type === "expense").map((c) => c.id));
+  if (!legacyIds.size) return "";
+  const shown = transactions
+    .filter((t) => legacyIds.has(t.categoryId) && !t.parentId && !(t.recurrenceId && transactions.some((b) => b.id === t.recurrenceId)))
+    .map((t) => ({ t, k: t.paymentMethod === "card" ? t.invoiceKey || monthKey(t.dueDate) : monthKey(t.dueDate || t.entryDate) }));
+  const months = [...new Set(shown.map((x) => x.k))].sort();
+  const list = shown.filter((x) => recatMonth === "all" || x.k === recatMonth).sort((a, b) => a.k.localeCompare(b.k) || b.t.amountCents - a.t.amountCents);
+  const opts = categories.filter((c) => c.active && !c.legacy && c.type === "expense").sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  if (!shown.length) return "";
+  return `<section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Recategorizar lançamentos <span class="badge yellow">${shown.length}</span></h2><div class="section-sub">Estes lançamentos ainda estão em categorias antigas (${[...legacyIds].map((id) => esc(categoryName(id))).join(", ")}), que misturam essencial com cortável. Escolha a nova categoria: ela vale para a compra inteira (todas as parcelas) ou para todos os meses da conta fixa. Quando uma categoria antiga ficar vazia, ela some.</div></div><label class="period-filter">Mês<select id="recat-month"><option value="all">Todos</option>${months.map((m) => `<option value="${m}" ${recatMonth === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select></label></div>
+<div class="table-wrap"><table><thead><tr><th>Mês</th><th>Lançamento</th><th>Agora</th><th>Valor</th><th>Nova categoria</th></tr></thead><tbody>${list
+    .map(({ t, k }) => `<tr><td>${invoiceLabel(k)}</td><td><strong>${esc(t.description)}</strong><div class="row-meta">${t.paymentMethod === "card" ? "Cartão" : isFixed(t) ? "Conta fixa (todos os meses)" : "Conta"}${t.installments > 1 ? ` • ${t.installments}x (todas as parcelas)` : ""}</div></td><td>${esc(categoryName(t.categoryId))}</td><td class="money">${money(t.amountCents)}</td><td><select data-recat="${t.id}"><option value="">Escolher…</option>${opts.map((c) => `<option value="${c.id}">${esc(c.name)} • ${isEssentialCat(c.id) ? "essencial" : "cortável"}</option>`).join("")}</select></td></tr>`)
+    .join("") || '<tr><td colspan="5" class="empty">Nada neste mês.</td></tr>'}</tbody></table></div></section>`;
+}
 // Chamado por cloud.js depois que o cofre é aberto.
 async function bootApp() {
   try {
     db = await openDB();
     await seed();
     await refresh();
+    await migrateCategoriesV2();
     loadAccentSetting();
     fillSelects();
     toggleTxFields();
@@ -3893,6 +3975,7 @@ document.querySelector("#view").addEventListener("click", (e) => {
 // Recarrega a tela depois que chegam dados de outro aparelho.
 async function reloadFromCloud() {
   await refresh();
+  await migrateCategoriesV2();
   loadAccentSetting();
   fillSelects();
   render();

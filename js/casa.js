@@ -1,7 +1,7 @@
 /* PFS V2.5 — Casa compartilhada.
    Uma linha na tabela `households` por casa, criptografada com a SENHA DA CASA (que os dois sabem).
    Cada pessoa publica ali uma cópia só dos lançamentos das categorias da casa. O resto do cofre não sai do aparelho. */
-const CASA_DEFAULT_CATS = ["Alimentação", "Assinaturas", "Moradia", "Outros", "Transporte", "Viagens"];
+const CASA_DEFAULT_CATS = ["Mercado", "Delivery/Restaurante", "Contas da casa", "Itens para casa", "Assinaturas", "Transporte", "Viagens"];
 const CASA_WINDOW_BACK = 6, CASA_WINDOW_AHEAD = 3;
 const casa = { status: "idle", row: null, key: null, data: null, version: 0, tab: "contas", month: null, who: "all", err: "", timer: null, busy: false };
 const casaNorm = (s) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
