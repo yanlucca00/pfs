@@ -330,3 +330,4 @@ details summary{cursor:pointer}
 .plan-bar.warn>div{background:#d9a400}
 .plan-bar.over>div{background:#d64545}
 @media (max-width:700px){.plan-item{grid-template-columns:28px 1fr}.plan-item .actions{grid-column:2}}
+.box-card{margin-bottom:12px}

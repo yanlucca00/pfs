@@ -27,16 +27,17 @@ function planParse(text, base = null) {
   for (const raw of String(text || "").split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
-    const parts = line.split("|").map((x) => x.trim());
+    const isDone = /^\[x\]\s*/i.test(line);
+    const parts = line.replace(/^\[x\]\s*/i, "").split("|").map((x) => x.trim());
     let m;
     if ((m = parts[0].match(/^caixa\s+(\d{4}-\d{2})$/i))) p.cash[m[1]] = cents(parts[1] || "0");
     else if ((m = parts[0].match(/^teto\s+(.+)$/i))) p.caps[m[1].trim()] = cents(parts[1] || "0");
-    else if ((m = line.match(/^congelar\s+(\d{4}-\d{2}-\d{2})$/i))) p.freezeFrom = m[1];
-    else if ((m = line.match(/^cort[aá]veis\s+at[eé]\s+(\d{4}-\d{2})$/i))) p.cutUntil = m[1];
+    else if ((m = parts[0].match(/^congelar\s+(\d{4}-\d{2}-\d{2})$/i))) p.freezeFrom = m[1];
+    else if ((m = parts[0].match(/^cort[aá]veis\s+at[eé]\s+(\d{4}-\d{2})$/i))) p.cutUntil = m[1];
     else if (/^\d{4}-\d{2}$/.test(parts[0]) && parts[1]) {
       const text = parts[1], n = normName(text);
       const rule = n.includes("fies") && !n.includes("pedir") ? "cat" : n.includes("congelad") ? "freeze" : n.includes("faturas") ? "invoices" : null;
-      p.items.push({ id: "p" + Math.random().toString(36).slice(2, 9), month: parts[0], text, amountCents: cents(parts[2] || "0"), rule, cat: rule === "cat" ? "FIES" : undefined, done: false });
+      p.items.push({ id: "p" + Math.random().toString(36).slice(2, 9), month: parts[0], text, amountCents: cents(parts[2] || "0"), rule, cat: rule === "cat" ? "FIES" : undefined, done: isDone });
     } else errs.push(line);
   }
   p.items.sort((a, b) => a.month.localeCompare(b.month));
@@ -93,7 +94,8 @@ function planCashAt(key) {
   if (key === cur) return { v: now, label: "hoje" };
   if (key > cur) return { v: projectedBalanceUntil(dayInMonth(key, 31)).total, label: "previsto pelo app" };
   const end = dayInMonth(key, 31);
-  const after = transactions.filter((t) => t.status === "paid" && t.accountId && planPaidDate(t) > end).reduce((s, t) => s + (t.type === "income" ? t.amountCents : -t.amountCents), 0);
+  const after = transactions.filter((t) => t.status === "paid" && t.accountId && !t.fromBoxId && planPaidDate(t) > end).reduce((s, t) => s + (t.type === "income" ? t.amountCents : -t.amountCents), 0)
+    + boxData().moves.filter((m) => (m.date || "") > end).reduce((s, m) => s + (m.kind === "in" ? -m.amountCents : m.amountCents), 0);
   return { v: now - after, label: "realizado" };
 }
 function planSpend(key) {
@@ -166,7 +168,8 @@ function planHTML() {
       return `<tr><td>${esc(r.name)}</td><td>${r.cut ? money(0) : `<input class="budget-input" data-plan-cap="${esc(r.name)}" data-money inputmode="numeric" value="${maskBRL(String(r.cap))}" style="width:100px">`}</td><td class="money ${over ? "negative" : ""}">${money(r.spent)}</td><td><div class="plan-bar ${over ? "over" : pct >= 80 ? "warn" : ""}"><div style="width:${pct}%"></div></div></td></tr>`;
     })
     .join("")}<tr><td><strong>Total</strong></td><td class="money"><strong>${money(capTotal)}</strong></td><td class="money ${spentTotal > capTotal ? "negative" : ""}"><strong>${money(spentTotal)}</strong></td><td></td></tr></tbody></table></div>
-<div class="actions" style="margin-top:10px"><button class="btn btn-primary" id="plan-save-caps">Salvar tetos</button></div></section>`;
+<div class="actions" style="margin-top:10px"><button class="btn btn-primary" id="plan-save-caps">Salvar tetos</button></div></section>
+<section class="card" style="margin-top:16px"><details><summary><strong>Atualizar o plano por texto</strong> <span class="row-meta">cole o texto novo (o Claude manda pronto); substitui itens, caixa e tetos</span></summary><textarea id="plan-retext" style="width:100%;height:220px;margin-top:10px;font:12px/1.5 monospace;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--white);color:var(--ink)" placeholder="${esc(PLAN_EXAMPLE)}"></textarea><p class="row-meta">Linha que começa com [x] entra como concluída. Itens iguais aos de agora (mesmo mês e texto) mantêm a marcação e o vínculo.</p><div class="actions"><button class="btn btn-danger" id="plan-replace">Substituir o plano</button></div></details></section>`;
 }
 function bindPlan() {
   const q = (s) => document.querySelector(s), all = (s) => document.querySelectorAll(s);
@@ -191,6 +194,19 @@ function bindPlan() {
   all("[data-plan-link]").forEach((s) => (s.onchange = () => keep((p) => { const i = p.items.find((x) => x.id === s.dataset.planLink); i.txId = s.value || null; }, s.value ? "Item vinculado ao lançamento." : "Vínculo removido.")));
   all("[data-plan-edit]").forEach((b) => (b.onclick = () => { planEditId = b.dataset.planEdit; render(); q("#plan-form").scrollIntoView({ behavior: "smooth", block: "center" }); }));
   all("[data-plan-del]").forEach((b) => (b.onclick = () => { if (confirm("Remover este item do plano?")) keep((p) => { p.items = p.items.filter((x) => x.id !== b.dataset.planDel); }, "Item removido."); }));
+  if (q("#plan-replace")) q("#plan-replace").onclick = async () => {
+    const old = planGet(), { p, errs } = planParse(q("#plan-retext").value);
+    if (!p.items.length) { toast("Nenhum item reconhecido no texto."); return; }
+    if (!confirm(`Substituir o plano atual (${old.items.length} itens) por ${p.items.length} itens?`)) return;
+    for (const i of p.items) {
+      const o = old.items.find((x) => x.month === i.month && normName(x.text) === normName(i.text));
+      if (o) Object.assign(i, { id: o.id, done: i.done || o.done, txId: o.txId || null });
+    }
+    await planSave(p);
+    await planSyncFies();
+    render();
+    toast(`Plano atualizado: ${p.items.length} itens${errs.length ? `, ${errs.length} linha(s) ignorada(s)` : ""}.`);
+  };
   if (q("#plan-show-done")) q("#plan-show-done").onchange = (e) => { planShowDone = e.target.checked; const y = window.scrollY; render(); window.scrollTo(0, y); };
   if (q("#plan-cancel")) q("#plan-cancel").onclick = () => { planEditId = null; render(); };
   if (q("#plan-cap-month")) q("#plan-cap-month").onchange = (e) => { planCapMonth = e.target.value; render(); };
