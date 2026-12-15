@@ -971,9 +971,9 @@ function monthCash(key) {
 }
 function forecastChartHTML(selectedKey) {
   const start = monthKey(today()),
-    N = 6,
+    N = 12,
     data = Array.from({ length: N }, (_, i) => monthCash(shiftMonth(start, i))),
-    W = 1000, H = 250, padL = 70, padR = 20, padT = 34, padB = 40,
+    W = 1000, H = 190, padL = 62, padR = 10, padT = 26, padB = 30,
     max = Math.max(1, ...data.flatMap((d) => [d.income, d.out])),
     slot = (W - padL - padR) / N,
     bw = slot * 0.26,
@@ -992,12 +992,12 @@ function forecastChartHTML(selectedKey) {
     }
     const top = Math.min(y(d.income), y(d.out));
     return `<rect x="${xi.toFixed(1)}" y="${y(d.income).toFixed(1)}" width="${bw.toFixed(1)}" height="${h(d.income).toFixed(1)}" rx="3" class="fc-in"/>${stack}
-<text x="${cx.toFixed(1)}" y="${(top - 8).toFixed(1)}" text-anchor="middle" class="fc-free${d.free < 0 ? " neg" : ""}">${d.free >= 0 ? "sobra " : "falta "}${kfmt(Math.abs(d.free))}</text>
-<text x="${cx.toFixed(1)}" y="${H - 14}" text-anchor="middle" class="axis-text${d.key === selectedKey ? " sel" : ""}">${short(d.key)}</text>
+<text x="${cx.toFixed(1)}" y="${(top - 8).toFixed(1)}" text-anchor="middle" class="fc-free${d.free < 0 ? " neg" : ""}">${d.free >= 0 ? "+" : "−"}${kfmt(Math.abs(d.free)).replace("R$ ", "")}</text>
+<text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" class="axis-text${d.key === selectedKey ? " sel" : ""}">${short(d.key)}</text>
 <rect x="${(padL + slot * i).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" class="fc-hit${d.key === selectedKey ? " sel" : ""}" data-fc-key="${d.key}" data-fc-tip="${esc(invoiceLabel(d.key))}|${money(d.income)}|${money(d.accounts)}|${money(d.invoices)}|${money(d.fies)}|${money(d.free)}"/>`;
   }).join("");
-  return `<section class="card forecast-card" style="margin-bottom:16px"><div class="section-head"><div><h2>Próximos 6 meses: entra x já comprometido</h2><div class="section-sub">Verde: receitas previstas. Coluna ao lado: contas, faturas do cartão e FIES que vencem no mês. ${data.some((d) => d.planMode) ? 'Com o Plano ativo, a coluna inclui o dia a dia pelos tetos do Plano (o que ainda falta gastar deles) e o cartão só pelo que já está lançado (congelado). "Sobra" é o que fica de verdade.' : '"Sobra" é o que fica para os gastos do dia a dia que ainda não foram lançados.'} Toque no mês para abrir.</div></div><div class="legend-inline"><span><i class="legend-dot fc-in-dot"></i>Receitas</span><span><i class="legend-dot fc-acc-dot"></i>Contas</span><span><i class="legend-dot fc-inv-dot"></i>Faturas</span><span><i class="legend-dot fc-fies-dot"></i>FIES</span>${data.some((d) => d.planMode) ? '<span><i class="legend-dot fc-var-dot"></i>Dia a dia (tetos do Plano)</span>' : ""}</div></div>
-<div class="forecast-wrap"><svg viewBox="0 0 ${W} ${H}" class="forecast-svg" role="img" aria-label="Receitas e compromissos dos próximos 6 meses">
+  return `<section class="card forecast-card" style="margin-bottom:16px"><div class="section-head"><div><h2>Próximos 12 meses: entra x já comprometido</h2><div class="section-sub">Verde: receitas previstas. Coluna ao lado: contas, faturas do cartão e FIES que vencem no mês. ${data.some((d) => d.planMode) ? 'Com o Plano ativo, a coluna inclui o dia a dia pelos tetos do Plano (o que ainda falta gastar deles) e o cartão só pelo que já está lançado (congelado). "Sobra" é o que fica de verdade.' : '"Sobra" é o que fica para os gastos do dia a dia que ainda não foram lançados.'} Toque no mês para abrir.</div></div><div class="legend-inline"><span><i class="legend-dot fc-in-dot"></i>Receitas</span><span><i class="legend-dot fc-acc-dot"></i>Contas</span><span><i class="legend-dot fc-inv-dot"></i>Faturas</span><span><i class="legend-dot fc-fies-dot"></i>FIES</span>${data.some((d) => d.planMode) ? '<span><i class="legend-dot fc-var-dot"></i>Dia a dia (tetos do Plano)</span>' : ""}</div></div>
+<div class="forecast-wrap"><svg viewBox="0 0 ${W} ${H}" class="forecast-svg" role="img" aria-label="Receitas e compromissos dos próximos 12 meses">
 ${ticks.map((t) => `<line x1="${padL}" x2="${W - padR}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid-line"/><text x="${padL - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end" class="axis-text">${kfmt(t)}</text>`).join("")}
 ${bars}
 </svg><div class="fc-tip hidden" id="fc-tip"></div></div><div class="fc-list">${data.map((d) => `<button class="fc-row${d.key === selectedKey ? " sel" : ""}" data-fc-open="${d.key}"><span class="fc-m">${invoiceLabel(d.key)}</span><span class="fc-bars"><i class="fc-in" style="width:${(d.income / max) * 100}%"></i><i class="fc-out" style="width:${(d.out / max) * 100}%"></i></span><span class="fc-nums">entra ${money(d.income)} • sai ${money(d.out)}</span><strong class="${d.free < 0 ? "negative" : "positive"}">${d.free >= 0 ? "Sobra" : "Falta"} ${money(Math.abs(d.free))}</strong></button>`).join("")}</div></section>`;

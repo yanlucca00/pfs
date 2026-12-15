@@ -332,3 +332,8 @@ details summary{cursor:pointer}
 @media (max-width:700px){.plan-item{grid-template-columns:28px 1fr}.plan-item .actions{grid-column:2}}
 .box-card{margin-bottom:12px}
 .forecast-svg .fc-var{fill:#C98A5B}.fc-var-dot{background:#C98A5B}
+
+/* V2.15.2: gráfico de 12 meses mais baixo */
+.forecast-svg{max-height:240px}
+.forecast-svg .fc-free{font-size:11px}
+.forecast-svg .axis-text{font-size:10px}
