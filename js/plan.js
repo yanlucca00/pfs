@@ -91,8 +91,14 @@ function planItemState(p, it) {
 // Caixa no fim do mês: saldo de hoje menos o que foi pago depois do fim do mês (aproximado: ignora correções de saldo).
 function planCashAt(key) {
   const cur = monthKey(today()), now = accounts.reduce((s, a) => s + accountBalance(a), 0);
-  if (key === cur) return { v: now, label: "hoje" };
-  if (key > cur) return { v: projectedBalanceUntil(dayInMonth(key, 31)).total, label: "previsto pelo app" };
+  // V2.15.3: previsão no mesmo cenário do Dashboard (dia a dia pelos tetos do Plano, cartão congelado):
+  // fim deste mês = saldo + o que falta entrar/sair no mês − o que falta gastar dos tetos; meses seguintes somam a "sobra" de cada mês.
+  if (key >= cur) {
+    const pv = planVariable(cur);
+    let v = projectedBalanceUntil(dayInMonth(cur, 31)).total - (pv ? pv.remaining : 0);
+    for (let m = shiftMonth(cur, 1); m <= key; m = shiftMonth(m, 1)) v += monthCash(m).free;
+    return { v, label: key === cur ? "previsto p/ fim do mês" : "previsto pelo app" };
+  }
   const end = dayInMonth(key, 31);
   const after = transactions.filter((t) => t.status === "paid" && t.accountId && !t.fromBoxId && planPaidDate(t) > end).reduce((s, t) => s + (t.type === "income" ? t.amountCents : -t.amountCents), 0)
     + boxData().moves.filter((m) => (m.date || "") > end).reduce((s, m) => s + (m.kind === "in" ? -m.amountCents : m.amountCents), 0);
