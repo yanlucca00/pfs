@@ -2099,7 +2099,7 @@ function fiesHTML() {
   const monthOpts = Array.from({ length: 25 }, (_, i) => shiftMonth(cur, i)),
     totals = fiesPaymentTotals(),
     planMonths = Object.keys(byMonth).sort().slice(0, 6);
-  const head = `<div class="toolbar"><div class="section-sub">Parcelas vencidas e não pagas valem o valor de atraso. Em "Pagar em", escolha o mês em que vai pagar cada parcela: ela soma nas contas daquele mês. Programe várias no mesmo mês, se quiser.</div><div class="actions"><button class="btn btn-quiet" data-open="fies-gen-dialog">Gerar cronograma</button><button class="btn btn-quiet" data-open="fies-dialog">＋ Parcela avulsa</button></div></div>` + planFiesNoticeHTML();
+  const head = `<div class="toolbar"><div class="section-sub">Parcelas vencidas e não pagas valem o valor de atraso. Em "Pagar em", escolha o mês em que vai pagar cada parcela: ela soma nas contas daquele mês. Programe várias no mesmo mês, se quiser.</div><div class="actions"><button class="btn btn-quiet" data-open="fies-gen-dialog">Gerar cronograma</button><button class="btn btn-quiet" data-open="fies-dialog">＋ Parcela avulsa</button></div></div>` + planFiesNoticeHTML() + fiesCaixaHTML();
   if (!fies.length)
     return head + `<div class="card empty">Nenhuma parcela cadastrada. Toque em <strong>Gerar cronograma</strong> para criar as parcelas de uma vez.</div>`;
   const legacy = totals.difference > 0
@@ -2283,6 +2283,7 @@ function backupHTML() {
 function bindView() {
   if (currentView === "plan") bindPlan();
   if (currentView === "cofre") bindCofre();
+  if (currentView === "fies") bindFiesCaixa();
   const rm = document.querySelector("#recat-month");
   if (rm) rm.onchange = () => { recatMonth = rm.value; render(); };
   document.querySelectorAll("[data-recat]").forEach((sel) => (sel.onchange = async () => {

@@ -287,3 +287,71 @@ function planFiesNoticeHTML() {
   const sched = planFiesSchedule(t), left = [...sched.values()].filter((m) => !m).length;
   return `<div class="notice" style="margin-bottom:12px">A programação das parcelas atrasadas vem do <strong>Plano</strong>: ${Object.keys(t).sort().map((m) => `${invoiceLabel(m).slice(0, 3).toLowerCase()} ${money(t[m])}`).join(" • ")}. Para mudar, edite os itens "FIES atrasado" no plano.${left ? ` <strong>${left} parcela(s) atrasada(s) não cabem no plano</strong> e ficaram sem mês.` : ""} <button class="small-btn" data-goto="plan">Abrir o plano</button></div>`;
 }
+/* V2.14: conferir o FIES com o site da Caixa. Você informa os vencimentos das parcelas que a Caixa mostra
+   em aberto e o total atualizado. O app:
+   - marca como paga (sem lançamento, "conferida com a Caixa") a atrasada que não está na lista;
+   - põe o valor atualizado (total ÷ quantidade) nas que estão na lista;
+   - avisa quais da lista o app não tem ou tem como paga. */
+function fiesCaixaParse(text) {
+  const months = new Set(), toKey = (t) => {
+    let m = t.match(/^(\d{4})-(\d{2})$/);
+    if (m) return `${m[1]}-${m[2]}`;
+    m = t.match(/^(?:\d{1,2}\/)?(\d{1,2})\/(\d{4})$/);
+    return m ? `${m[2]}-${pad2(Number(m[1]))}` : null;
+  };
+  for (const tok of String(text || "").split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean)) {
+    const r = tok.split(/\s+(?:a|até|ate|-)\s+/i).map((x) => toKey(x.trim()));
+    if (r.length === 2 && r[0] && r[1]) for (let k = r[0]; k <= r[1]; k = shiftMonth(k, 1)) months.add(k);
+    else if (r.length === 1 && r[0]) months.add(r[0]);
+    else return { error: tok };
+  }
+  return { months };
+}
+function fiesCaixaPlan(text, totalCents) {
+  const p = fiesCaixaParse(text);
+  if (p.error) return { error: `Não entendi: "${p.error}"` };
+  const cur = monthKey(today()), byMonth = new Map(fies.map((x) => [monthKey(x.dueDate), x]));
+  const listed = [...p.months].sort(), open = listed.map((m) => byMonth.get(m)).filter(Boolean);
+  return {
+    listed,
+    missing: listed.filter((m) => !byMonth.has(m)),
+    paidInApp: open.filter((x) => fiesIsPaid(x)),
+    toPay: fies.filter((x) => !fiesIsPaid(x) && monthKey(x.dueDate) < cur && !p.months.has(monthKey(x.dueDate))),
+    toValue: open.filter((x) => !fiesIsPaid(x)),
+    each: listed.length && totalCents ? Math.round(totalCents / listed.length) : 0,
+  };
+}
+let fiesCaixaOpen = false;
+function fiesCaixaHTML() {
+  if (!fies.length) return "";
+  return `<section class="card" style="margin-bottom:16px"><details id="fies-caixa"${fiesCaixaOpen ? " open" : ""}><summary><strong>Conferir com a Caixa</strong> <span class="row-meta">acerta parcelas em aberto e valores pelo que o site da Caixa mostra</span></summary>
+<div class="form-grid" style="margin-top:10px"><label class="wide">Vencimentos em aberto na Caixa<textarea id="fc-months" style="height:70px" placeholder="Ex.: 01/2025 a 07/2026, 09/2026, 10/2026"></textarea></label><label>Total atualizado (R$)<input id="fc-total" inputmode="numeric" data-money placeholder="0,00"></label></div>
+<div class="actions" style="margin-top:8px"><button class="btn btn-quiet" id="fc-preview">Ver o que muda</button></div><div id="fc-out" style="margin-top:10px"></div>
+<p class="row-meta">Use mês/ano dos vencimentos (o dia não importa). Faça um backup antes, se quiser: nada é aplicado sem você confirmar.</p></details></section>`;
+}
+function bindFiesCaixa() {
+  const q = (s) => document.querySelector(s), d = q("#fies-caixa");
+  if (!d) return;
+  d.ontoggle = () => (fiesCaixaOpen = d.open);
+  q("#fc-total").oninput = (e) => (e.target.value = e.target.value ? maskBRL(e.target.value) : "");
+  q("#fc-preview").onclick = () => {
+    const r = fiesCaixaPlan(q("#fc-months").value, cents(q("#fc-total").value || "0")), out = q("#fc-out");
+    if (r.error) { out.innerHTML = `<div class="notice red">${esc(r.error)}</div>`; return; }
+    const lbl = (x) => `${esc(x.label)} (${fmtDate(x.dueDate).slice(3)})`;
+    out.innerHTML = `<div class="notice">${r.listed.length} parcela(s) em aberto na Caixa${r.each ? `, ${money(r.each)} cada` : ""}.
+<br>• <strong>${r.toPay.length}</strong> atrasada(s) no app que a Caixa não mostra em aberto viram <strong>pagas</strong> (sem lançamento)${r.toPay.length ? ": " + r.toPay.map(lbl).join(", ") : ""}.
+<br>• <strong>${r.toValue.length}</strong> recebem o valor atualizado${r.each ? "" : " (informe o total para mudar o valor)"}.
+${r.paidInApp.length ? `<br>• <strong>Atenção:</strong> ${r.paidInApp.length} estão pagas no app mas abertas na Caixa: ${r.paidInApp.map(lbl).join(", ")}. Confira (pode ser pagamento recente que a Caixa ainda não baixou).` : ""}
+${r.missing.length ? `<br>• O app não tem parcela em ${r.missing.map((m) => invoiceLabel(m)).join(", ")}.` : ""}</div><div class="actions" style="margin-top:8px"><button class="btn btn-primary" id="fc-apply">Aplicar</button></div>`;
+    q("#fc-apply").onclick = async () => {
+      for (const x of r.toPay) await put("fiesInstallments", { ...x, paid: true, paidAt: today(), paidCents: fiesAmount(x), payMonth: null, caixaChecked: true, updatedAt: new Date().toISOString() });
+      if (r.each) for (const x of r.toValue) await put("fiesInstallments", { ...x, customAmountCents: r.each, updatedAt: new Date().toISOString() });
+      await refresh();
+      await planSyncFies();
+      const y = window.scrollY;
+      render();
+      window.scrollTo(0, y);
+      toast("FIES conferido com a Caixa.");
+    };
+  };
+}
