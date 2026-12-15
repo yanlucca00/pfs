@@ -949,6 +949,8 @@ function invoiceForecastCents(inv) {
   const budget = cardBudget(inv.card, inv.key);
   return budget && today() < inv.closing ? Math.max(inv.total, budget) : inv.total;
 }
+// V2.15.1: FIES a pagar no mês (programado + parcela do mês), o mesmo número do caixa.
+const fiesOpenIn = (key) => fies.filter((x) => !fiesIsPaid(x) && (x.payMonth || !fiesIsLate(x)) && fiesMonth(x) === key).reduce((s, x) => s + fiesAmount(x) - fiesInstallmentPaidCents(x), 0);
 // V2.15: entrada de empréstimo é dinheiro no caixa, mas não é receita (não entra em "Receitas" nem no "Resultado").
 const isLoanIncome = (t) => t.type === "income" && normName(categoryName(t.categoryId)).startsWith("emprestimo");
 function monthCash(key) {
@@ -1192,9 +1194,10 @@ function resumoHTML(dashKey) {
   const k = resumoMonthKey, l = monthTransactions(k),
     inc = l.filter((t) => t.type === "income" && !isLoanIncome(t)).reduce((s, t) => s + t.amountCents, 0),
     ex = l.filter((t) => t.type === "expense"),
-    exp = ex.reduce((s, t) => s + t.amountCents, 0),
-    fx = ex.filter(isFixed).reduce((s, t) => s + t.amountCents, 0);
-  return `<section class="card"><div class="section-head"><div><h2>Resumo do mês</h2><div class="section-sub">Receitas e despesas cadastradas</div></div></div><div class="resumo-nav"><button class="small-btn" data-resumo-month="-1" aria-label="Mês anterior">◀</button><strong>${invoiceLabel(k)}</strong><button class="small-btn" data-resumo-month="1" aria-label="Próximo mês">▶</button></div><div class="stat-line navable" data-nav="transactions"><span>Receitas</span><strong class="positive">${money(inc)}</strong></div><div class="stat-line navable" data-nav="spending"><span>Despesas</span><strong class="negative">${money(exp)}</strong></div><div class="stat-line"><span style="padding-left:14px">Fixas</span><strong>${money(fx)}</strong></div><div class="stat-line"><span style="padding-left:14px">Variáveis</span><strong>${money(exp - fx)}</strong></div><div class="stat-line"><span>Resultado</span><strong class="${inc - exp >= 0 ? "positive" : "negative"}">${money(inc - exp)}</strong></div></section>`;
+    fiesK = fiesOpenIn(k),
+    exp = ex.reduce((s, t) => s + t.amountCents, 0) + fiesK,
+    fx = ex.filter(isFixed).reduce((s, t) => s + t.amountCents, 0) + fiesK;
+  return `<section class="card"><div class="section-head"><div><h2>Resumo do mês</h2><div class="section-sub">Receitas e despesas cadastradas</div></div></div><div class="resumo-nav"><button class="small-btn" data-resumo-month="-1" aria-label="Mês anterior">◀</button><strong>${invoiceLabel(k)}</strong><button class="small-btn" data-resumo-month="1" aria-label="Próximo mês">▶</button></div><div class="stat-line navable" data-nav="transactions"><span>Receitas</span><strong class="positive">${money(inc)}</strong></div><div class="stat-line navable" data-nav="spending"><span>Despesas</span><strong class="negative">${money(exp)}</strong></div>${fiesK ? `<div class="stat-line"><span style="padding-left:14px">FIES a pagar</span><strong>${money(fiesK)}</strong></div>` : ""}<div class="stat-line"><span style="padding-left:14px">Fixas${fiesK ? " (com FIES)" : ""}</span><strong>${money(fx)}</strong></div><div class="stat-line"><span style="padding-left:14px">Variáveis</span><strong>${money(exp - fx)}</strong></div><div class="stat-line"><span>Resultado</span><strong class="${inc - exp >= 0 ? "positive" : "negative"}">${money(inc - exp)}</strong></div></section>`;
 }
 let awaitingType = "all";
 function dashboardHTML() {
@@ -1365,7 +1368,7 @@ ${key === curKey ? `<div class="card kpi navable" data-nav="accounts" title="Abr
   const inc = commitments.filter((c) => c.type === "income"), got = inc.filter((c) => c.status === "paid").reduce((s, c) => s + c.value, 0), rest = inc.filter((c) => c.status !== "paid").reduce((s, c) => s + c.value, 0);
   return `<div class="kpi-split"><div><span>Recebido</span><strong class="positive">${money(got)}</strong></div><div><span>Falta receber</span><strong>${money(rest)}</strong></div></div><div class="kpi-foot">Recebido = o que você marcou como "Recebi"</div>`;
 })()}<div class="kpi-accent"></div></div>
-<div class="card kpi red navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Despesas do mês • registradas</div><div class="kpi-value negative">${money(expense)}</div>${(() => {
+<div class="card kpi red navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Despesas do mês${fiesOpenIn(key) ? " • com FIES a pagar" : " • registradas"}</div><div class="kpi-value negative">${money(expense + fiesOpenIn(key))}</div>${fiesOpenIn(key) ? `<div class="row-meta">${money(expense)} lançadas + ${money(fiesOpenIn(key))} de FIES a pagar</div>` : ""}${(() => {
   const ex = commitments.filter((c) => c.type !== "income"),
     paidV = ex.filter((c) => c.status === "paid").reduce((s, c) => s + c.value, 0),
     openV = ex.filter((c) => c.status !== "paid" && c.status !== "postponed").reduce((s, c) => s + c.value, 0);
@@ -2104,7 +2107,8 @@ function fiesHTML() {
   }
   const monthOpts = Array.from({ length: 25 }, (_, i) => shiftMonth(cur, i)),
     totals = fiesPaymentTotals(),
-    planMonths = Object.keys(byMonth).sort().slice(0, 6);
+    lastLate = Object.keys(byMonth).filter((m) => byMonth[m].some((x) => x.payMonth)).sort().pop(),
+    planMonths = Object.keys(byMonth).sort().filter((m, i) => i < 6 || (lastLate && m <= lastLate));
   const head = `<div class="toolbar"><div class="section-sub">Parcelas vencidas e não pagas valem o valor de atraso. Em "Pagar em", escolha o mês em que vai pagar cada parcela: ela soma nas contas daquele mês. Programe várias no mesmo mês, se quiser.</div><div class="actions"><button class="btn btn-quiet" data-open="fies-gen-dialog">Gerar cronograma</button><button class="btn btn-quiet" data-open="fies-dialog">＋ Parcela avulsa</button></div></div>` + planFiesNoticeHTML() + fiesCaixaHTML();
   if (!fies.length)
     return head + `<div class="card empty">Nenhuma parcela cadastrada. Toque em <strong>Gerar cronograma</strong> para criar as parcelas de uma vez.</div>`;
@@ -2116,7 +2120,7 @@ function fiesHTML() {
 <div class="card kpi yellow"><div class="kpi-label">A vencer</div><div class="kpi-value">${future.length}</div><div class="kpi-foot">${money(future.reduce((s, x) => s + fiesAmount(x), 0))}</div><div class="kpi-accent"></div></div>
 <div class="card kpi green"><div class="kpi-label">Pagas</div><div class="kpi-value">${paid.length} de ${fies.length}</div><div class="kpi-foot">${money(paid.reduce((s, x) => s + fiesInstallmentPaidCents(x), 0))} pagos</div><div class="kpi-accent"></div></div>
 <div class="card kpi"><div class="kpi-label">Saldo devedor</div><div class="kpi-value">${money(open.reduce((s, x) => s + fiesAmount(x), 0))}</div><div class="kpi-foot">Atrasadas pelo valor de atraso</div><div class="kpi-accent"></div></div></div>
-<section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Plano de pagamento</h2><div class="section-sub">Quanto do FIES entra nas contas de cada mês (programadas + a parcela do mês)</div></div></div>${planMonths.length ? planMonths.map((m) => `<div class="stat-line"><span>${invoiceLabel(m)} <span class="muted">• ${byMonth[m].length} parcela(s)</span></span><strong class="money">${money(byMonth[m].reduce((s, x) => s + fiesAmount(x), 0))}</strong></div>`).join("") : '<div class="empty">Nada programado.</div>'}${lateUnscheduled.length ? `<div class="row-meta" style="margin-top:8px">${lateUnscheduled.length} parcela(s) atrasada(s) ainda sem mês programado não entram nas contas de nenhum mês.</div>` : ""}</section>
+<section class="card" style="margin-bottom:16px"><div class="section-head"><div><h2>Plano de pagamento</h2><div class="section-sub">Quanto do FIES entra nas contas de cada mês (programadas + a parcela do mês)</div></div></div>${planMonths.length ? planMonths.map((m) => `<div class="stat-line"><span>${invoiceLabel(m)} <span class="muted">• ${byMonth[m].length} parcela(s)</span></span><strong class="money">${money(byMonth[m].reduce((s, x) => s + fiesAmount(x), 0))}</strong></div>`).join("") : '<div class="empty">Nada programado.</div>'}${lateUnscheduled.length ? `<div class="notice red" style="margin-top:8px"><strong>${lateUnscheduled.length} parcela(s) atrasada(s) sem mês (${money(lateUnscheduled.reduce((s, x) => s + fiesAmount(x), 0))})</strong>: não entram nas contas de nenhum mês. ${planDrivesFies() ? "Aumente o valor de algum item \"FIES atrasado\" no Plano." : "Programe em \"Pagar em\"."}</div>` : ""}<div class="row-meta" style="margin-top:8px">Esses valores entram nas Despesas e nos Compromissos de cada mês e no caixa previsto.</div></section>
 <section class="card"><div class="section-head"><div><h2>Cronograma FIES</h2><div class="section-sub">${fies.length} parcelas</div></div><label class="period-filter">Mostrar<select id="fies-show"><option value="open" ${fiesShow === "open" ? "selected" : ""}>Em aberto</option><option value="all" ${fiesShow === "all" ? "selected" : ""}>Todas</option><option value="paid" ${fiesShow === "paid" ? "selected" : ""}>Pagas</option></select></label></div><div class="table-wrap"><table><thead><tr><th>Parcela</th><th>Vencimento</th><th>Valor</th><th>Situação</th><th>Pagar em</th><th></th></tr></thead><tbody>${
     sorted
       .filter((x) => fiesShow === "all" || (fiesShow === "paid" ? fiesIsPaid(x) : !fiesIsPaid(x)))
