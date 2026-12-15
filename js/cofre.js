@@ -34,12 +34,10 @@ function boxStatementRows(accountId) {
     .map((m) => ({ id: m.id, date: m.date, desc: `${m.kind === "in" ? "Guardado no" : "Resgate do"} cofrinho ${byId.get(m.boxId).name}`, cat: "Cofrinho", v: m.kind === "in" ? -m.amountCents : m.amountCents }));
 }
 // Cofrinhos com mês de uso: o saldo volta para o caixa naquele mês.
-function boxReleaseIn(key) {
-  return boxData().boxes.filter((b) => !b.closed && b.useMonth === key).reduce((s, b) => s + Math.max(0, boxBalance(b)), 0);
-}
-function boxReleaseUntil(endKey) {
-  return boxData().boxes.filter((b) => !b.closed && b.useMonth && b.useMonth <= endKey).reduce((s, b) => s + Math.max(0, boxBalance(b)), 0);
-}
+// V2.14.1: princípio do Yan — dinheiro no cofrinho não existe para o app até ser resgatado.
+// Nada de cofrinho entra em receita, saldo ou previsão.
+const boxReleaseIn = () => 0;
+const boxReleaseUntil = () => 0;
 const boxTotal = () => { const d = boxData(); return d.boxes.filter((b) => !b.closed).reduce((s, b) => s + boxBalance(b, d), 0); };
 let boxAction = null; // { boxId, kind: in|out|spend }
 function cofreHTML() {
@@ -60,14 +58,13 @@ ${act === "spend" ? `<label class="wide">Descrição<input name="desc" required 
 <p class="row-meta wide">${act === "in" ? `Sai do saldo de ${esc(accName(b.accountId))} e fica guardado.` : act === "out" ? `Volta para o saldo de ${esc(accName(b.accountId))}.` : "Vira uma despesa paga (entra nos gastos e categorias), mas sai do cofrinho, não da conta."}</p></form>`;
     return `<section class="card box-card"><div class="section-head"><div><h2>${esc(b.name)}</h2><div class="section-sub">${esc(accName(b.accountId))}${b.purpose ? " • " + esc(b.purpose) : ""}</div></div><div class="kpi-value">${money(bal)}</div></div>
 <div class="actions" style="margin-top:6px"><button class="small-btn" data-box-act="${b.id}|in">Guardar</button><button class="small-btn" data-box-act="${b.id}|out">Resgatar</button><button class="small-btn" data-box-act="${b.id}|spend">Gastar do cofrinho</button>
-<label class="row-meta" style="display:inline-flex;gap:6px;align-items:center;margin-left:auto">Usar em<select data-box-use="${b.id}"><option value="">sem data (não entra no previsto)</option>${months.concat(b.useMonth && !months.includes(b.useMonth) ? [b.useMonth] : []).map((m) => `<option value="${m}" ${b.useMonth === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select></label>
 <button class="small-btn btn-danger" data-box-close="${b.id}">Encerrar</button></div>${b.initialCents ? `<div class="notice" style="margin-top:10px">${money(b.initialCents)} deste cofrinho não saíram do saldo da conta. <button class="small-btn" data-box-debit="${b.id}">Tirar da conta agora</button></div>` : ""}${form}
 <details style="margin-top:10px"><summary class="row-meta">Movimentos (${hist.length})</summary><div class="list-stack">${hist.map((h) => `<div class="row-item"><div><div class="row-title">${esc(h.desc)}</div><div class="row-meta">${fmtDate(h.date)}</div></div><div class="actions"><strong class="money ${h.v < 0 ? "negative" : "positive"}">${h.v < 0 ? "−" : "+"}${money(Math.abs(h.v))}</strong>${h.id ? `<button class="small-btn btn-danger" data-box-undo="${h.id}">Desfazer</button>` : ""}</div></div>`).join("") || '<div class="row-meta">Nada ainda.</div>'}</div></details></section>`;
   }).join("");
-  return `<div class="grid kpis"><div class="card kpi green"><div class="kpi-label">Disponível nas contas</div><div class="kpi-value">${money(avail)}</div><div class="kpi-foot">sem os cofrinhos</div><div class="kpi-accent"></div></div><div class="card kpi"><div class="kpi-label">Guardado nos cofrinhos</div><div class="kpi-value">${money(total)}</div><div class="kpi-foot">${d.boxes.filter((b) => !b.closed).length} cofrinho(s)</div><div class="kpi-accent"></div></div><div class="card kpi"><div class="kpi-label">Total com cofrinhos</div><div class="kpi-value">${money(avail + total)}</div><div class="kpi-foot">o que você tem de fato</div><div class="kpi-accent"></div></div></div>
-<p class="section-sub" style="margin:4px 0 14px">O app faz as contas só com o disponível. O dinheiro de um cofrinho volta para o caixa previsto no mês de uso que você escolher, ou quando você resgata.</p>
+  return `<div class="grid kpis"><div class="card kpi green"><div class="kpi-label">Disponível nas contas</div><div class="kpi-value">${money(avail)}</div><div class="kpi-foot">sem os cofrinhos</div><div class="kpi-accent"></div></div><div class="card kpi"><div class="kpi-label">Guardado nos cofrinhos</div><div class="kpi-value">${money(total)}</div><div class="kpi-foot">${d.boxes.filter((b) => !b.closed).length} cofrinho(s)</div><div class="kpi-accent"></div></div></div>
+<p class="section-sub" style="margin:4px 0 14px">Dinheiro no cofrinho fica fora de todas as contas do app (saldo, receitas, previsões e plano). Ele só volta quando você clica em Resgatar.</p>
 ${cards || ""}
-<section class="card"><h2>Novo cofrinho</h2><form id="box-new" class="form-grid" style="margin-top:10px"><label>Nome<input name="name" required placeholder="Ex.: Viagem"></label><label>Conta<select name="account" required>${accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select></label><label class="wide">Finalidade (opcional)<input name="purpose" placeholder="Ex.: gastos da viagem sem cartão"></label><label>Usar em (opcional)<select name="use"><option value="">sem data</option>${months.map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("")}</select></label><label>Valor inicial (R$)<input name="initial" inputmode="numeric" data-money placeholder="0,00"></label><label class="wide" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="fromAccount" checked style="width:auto"> Tirar esse valor do saldo da conta agora</label><div class="actions wide"><button class="btn btn-primary">Criar cofrinho</button></div></form>
+<section class="card"><h2>Novo cofrinho</h2><form id="box-new" class="form-grid" style="margin-top:10px"><label>Nome<input name="name" required placeholder="Ex.: Viagem"></label><label>Conta<select name="account" required>${accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select></label><label class="wide">Finalidade (opcional)<input name="purpose" placeholder="Ex.: gastos da viagem sem cartão"></label><label>Valor inicial (R$)<input name="initial" inputmode="numeric" data-money placeholder="0,00"></label><label class="wide" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="fromAccount" checked style="width:auto"> Tirar esse valor do saldo da conta agora</label><div class="actions wide"><button class="btn btn-primary">Criar cofrinho</button></div></form>
 <p class="row-meta">Deixe marcado para o valor sair do saldo da conta no app. Desmarque só se o saldo da conta no app já não inclui esse dinheiro.</p></section>`;
 }
 function bindCofre() {

@@ -1686,7 +1686,7 @@ function accountsHTML() {
     accounts
       .map((a) => {
         const logo = bankLogo(a.bank);
-        return `<div class="card"><div class="account-brand">${logo ? `<img class="bank-logo" src="${logo}" alt="Logo ${esc(a.bank)}">` : ""}<div><div class="kpi-label">${esc(a.bank || "Banco")}</div><div class="row-title">${esc(a.name)}</div></div></div><div class="kpi-label" style="margin-top:12px">Saldo atual (confirmado)</div><div class="kpi-value">${money(accountBalance(a))}</div>${(() => { const g = boxData().boxes.filter((b) => !b.closed && b.accountId === a.id).reduce((s, b) => s + boxBalance(b), 0); return g ? `<div class="row-meta">+ ${money(g)} em cofrinhos (total ${money(accountBalance(a) + g)})</div>` : ""; })()}<div class="kpi-label">Saldo previsto até o fim do mês</div><div class="kpi-value" style="font-size:18px">${money(accountProjectedBalance(a))}</div>${(() => {
+        return `<div class="card"><div class="account-brand">${logo ? `<img class="bank-logo" src="${logo}" alt="Logo ${esc(a.bank)}">` : ""}<div><div class="kpi-label">${esc(a.bank || "Banco")}</div><div class="row-title">${esc(a.name)}</div></div></div><div class="kpi-label" style="margin-top:12px">Saldo atual (confirmado)</div><div class="kpi-value">${money(accountBalance(a))}</div>${(() => { const g = boxData().boxes.filter((b) => !b.closed && b.accountId === a.id).reduce((s, b) => s + boxBalance(b), 0); return g ? `<div class="row-meta">fora deste saldo: ${money(g)} em cofrinhos</div>` : ""; })()}<div class="kpi-label">Saldo previsto até o fim do mês</div><div class="kpi-value" style="font-size:18px">${money(accountProjectedBalance(a))}</div>${(() => {
           const pend = transactions.filter((t) => t.accountId === a.id && t.status !== "paid" && (t.dueDate || "") <= today());
           return pend.length
             ? `<div class="notice" style="margin-top:10px">${pend.length} lançamento(s) com data até hoje ainda não confirmado(s). Receita só entra no saldo atual depois de confirmada.</div><div class="list-stack">${pend
@@ -2217,7 +2217,7 @@ function analysisSummary() {
   L.push(`# Resumo PFS • gerado em ${fmtDate(today())}`);
   L.push("", "## Contas");
   for (const a of accounts) L.push(`- ${a.name}: saldo ${m(accountBalance(a))} • previsto fim do mês ${m(accountProjectedBalance(a))}`);
-  for (const b of boxData().boxes.filter((b) => !b.closed)) L.push(`- Cofrinho ${b.name}: ${m(boxBalance(b))}${b.useMonth ? ` • usar em ${b.useMonth}` : " • sem mês de uso"}${b.purpose ? ` • ${b.purpose}` : ""}`);
+  for (const b of boxData().boxes.filter((b) => !b.closed)) L.push(`- Cofrinho ${b.name}: ${m(boxBalance(b))} (fora das contas)${b.purpose ? ` • ${b.purpose}` : ""}`);
   L.push("", "## Cartões");
   for (const c of cards) {
     const open = buildInvoice(c, currentInvoiceKey(c));
