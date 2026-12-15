@@ -949,6 +949,8 @@ function invoiceForecastCents(inv) {
   const budget = cardBudget(inv.card, inv.key);
   return budget && today() < inv.closing ? Math.max(inv.total, budget) : inv.total;
 }
+// V2.15: entrada de empréstimo é dinheiro no caixa, mas não é receita (não entra em "Receitas" nem no "Resultado").
+const isLoanIncome = (t) => t.type === "income" && normName(categoryName(t.categoryId)).startsWith("emprestimo");
 function monthCash(key) {
   const cur = monthKey(today()),
     unpaidMonth = (t) => { const m = t.postponedTo || shiftMonth(monthKey(t.dueDate), 1); return m < cur ? cur : m; },
@@ -958,8 +960,12 @@ function monthCash(key) {
     invoices = cards.reduce((s, c) => s + invoiceForecastCents(buildInvoice(c, key)), 0),
     fiesV = fies.filter((x) => !fiesIsPaid(x) && (x.payMonth || !fiesIsLate(x)) && fiesMonth(x) === key).reduce((s, x) => s + fiesAmount(x) - fiesInstallmentPaidCents(x), 0),
     invoicesLaunched = cards.reduce((s, c) => s + buildInvoice(c, key).total, 0),
-    out = accountsV + invoices + fiesV;
-  return { key, income, accounts: accountsV, invoices, invoicesLaunched, fies: fiesV, out, free: income - out, freeNoCard: income - (accountsV + invoicesLaunched + fiesV) };
+    // V2.15: com o Plano ativo, cartão congelado = só o que já está nas faturas, e o dia a dia no débito conta pelos tetos do Plano.
+    pv = planVariable(key),
+    invoicesUsed = pv && pv.frozen ? invoicesLaunched : invoices,
+    variable = pv ? pv.remaining : 0,
+    out = accountsV + invoicesUsed + fiesV + variable;
+  return { key, income, accounts: accountsV, invoices: invoicesUsed, invoicesCeiling: invoices, invoicesLaunched, fies: fiesV, variable, planMode: !!pv, out, free: income - out, freeNoCard: income - (accountsV + invoicesLaunched + fiesV) };
 }
 function forecastChartHTML(selectedKey) {
   const start = monthKey(today()),
@@ -977,7 +983,7 @@ function forecastChartHTML(selectedKey) {
   const bars = data.map((d, i) => {
     const cx = padL + slot * i + slot / 2, xi = cx - bw - 3, xo = cx + 3;
     let yy = y(0), stack = "";
-    for (const [v, cls] of [[d.accounts, "fc-acc"], [d.invoices, "fc-inv"], [d.fies, "fc-fies"]]) {
+    for (const [v, cls] of [[d.accounts, "fc-acc"], [d.invoices, "fc-inv"], [d.fies, "fc-fies"], [d.variable, "fc-var"]]) {
       if (!v) continue;
       stack += `<rect x="${xo.toFixed(1)}" y="${(yy - h(v)).toFixed(1)}" width="${bw.toFixed(1)}" height="${h(v).toFixed(1)}" class="${cls}"/>`;
       yy -= h(v);
@@ -988,7 +994,7 @@ function forecastChartHTML(selectedKey) {
 <text x="${cx.toFixed(1)}" y="${H - 14}" text-anchor="middle" class="axis-text${d.key === selectedKey ? " sel" : ""}">${short(d.key)}</text>
 <rect x="${(padL + slot * i).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" class="fc-hit${d.key === selectedKey ? " sel" : ""}" data-fc-key="${d.key}" data-fc-tip="${esc(invoiceLabel(d.key))}|${money(d.income)}|${money(d.accounts)}|${money(d.invoices)}|${money(d.fies)}|${money(d.free)}"/>`;
   }).join("");
-  return `<section class="card forecast-card" style="margin-bottom:16px"><div class="section-head"><div><h2>Próximos 6 meses: entra x já comprometido</h2><div class="section-sub">Verde: receitas previstas. Coluna ao lado: contas, faturas do cartão e FIES que vencem no mês. "Sobra" é o que fica para os gastos do dia a dia que ainda não foram lançados. Toque no mês para abrir.</div></div><div class="legend-inline"><span><i class="legend-dot fc-in-dot"></i>Receitas</span><span><i class="legend-dot fc-acc-dot"></i>Contas</span><span><i class="legend-dot fc-inv-dot"></i>Faturas</span><span><i class="legend-dot fc-fies-dot"></i>FIES</span></div></div>
+  return `<section class="card forecast-card" style="margin-bottom:16px"><div class="section-head"><div><h2>Próximos 6 meses: entra x já comprometido</h2><div class="section-sub">Verde: receitas previstas. Coluna ao lado: contas, faturas do cartão e FIES que vencem no mês. ${data.some((d) => d.planMode) ? 'Com o Plano ativo, a coluna inclui o dia a dia pelos tetos do Plano (o que ainda falta gastar deles) e o cartão só pelo que já está lançado (congelado). "Sobra" é o que fica de verdade.' : '"Sobra" é o que fica para os gastos do dia a dia que ainda não foram lançados.'} Toque no mês para abrir.</div></div><div class="legend-inline"><span><i class="legend-dot fc-in-dot"></i>Receitas</span><span><i class="legend-dot fc-acc-dot"></i>Contas</span><span><i class="legend-dot fc-inv-dot"></i>Faturas</span><span><i class="legend-dot fc-fies-dot"></i>FIES</span>${data.some((d) => d.planMode) ? '<span><i class="legend-dot fc-var-dot"></i>Dia a dia (tetos do Plano)</span>' : ""}</div></div>
 <div class="forecast-wrap"><svg viewBox="0 0 ${W} ${H}" class="forecast-svg" role="img" aria-label="Receitas e compromissos dos próximos 6 meses">
 ${ticks.map((t) => `<line x1="${padL}" x2="${W - padR}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid-line"/><text x="${padL - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end" class="axis-text">${kfmt(t)}</text>`).join("")}
 ${bars}
@@ -1184,7 +1190,7 @@ let resumoMonthKey = null, resumoFollow = null;
 function resumoHTML(dashKey) {
   if (!resumoMonthKey || resumoFollow !== dashKey) { resumoMonthKey = dashKey; resumoFollow = dashKey; }
   const k = resumoMonthKey, l = monthTransactions(k),
-    inc = l.filter((t) => t.type === "income").reduce((s, t) => s + t.amountCents, 0),
+    inc = l.filter((t) => t.type === "income" && !isLoanIncome(t)).reduce((s, t) => s + t.amountCents, 0),
     ex = l.filter((t) => t.type === "expense"),
     exp = ex.reduce((s, t) => s + t.amountCents, 0),
     fx = ex.filter(isFixed).reduce((s, t) => s + t.amountCents, 0);
@@ -1200,7 +1206,7 @@ function dashboardHTML() {
     proj = projectedBalanceUntil(dayInMonth(key, 31)),
     list = monthTransactions(key);
   const income = list
-      .filter((t) => t.type === "income")
+      .filter((t) => t.type === "income" && !isLoanIncome(t))
       .reduce((s, t) => s + t.amountCents, 0),
     expense = list
       .filter((t) => t.type === "expense")
@@ -2231,7 +2237,8 @@ function analysisSummary() {
   }
   for (const k of months) {
     const list = monthTransactions(k),
-      inc = list.filter((t) => t.type === "income").reduce((s, t) => s + t.amountCents, 0),
+      inc = list.filter((t) => t.type === "income" && !isLoanIncome(t)).reduce((s, t) => s + t.amountCents, 0),
+      loanIn = list.filter(isLoanIncome).reduce((s, t) => s + t.amountCents, 0),
       exp = list.filter((t) => t.type === "expense"),
       tot = exp.reduce((s, t) => s + t.amountCents, 0),
       card = exp.filter((t) => t.paymentMethod === "card").reduce((s, t) => s + t.amountCents, 0),
@@ -2239,7 +2246,7 @@ function analysisSummary() {
       byCat = {};
     for (const t of exp) byCat[categoryName(t.categoryId)] = (byCat[categoryName(t.categoryId)] || 0) + t.amountCents;
     L.push("", `## ${invoiceLabel(k)}${k > cur ? " (previsão)" : k === cur ? " (mês atual)" : ""}`);
-    L.push(`- Receitas ${m(inc)} • Despesas ${m(tot)} (cartão ${m(card)}, fixas ${m(fixed)}) • Resultado ${m(inc - tot)}`);
+    L.push(`- Receitas ${m(inc)}${loanIn ? ` (+ empréstimo recebido ${m(loanIn)}, fora do resultado)` : ""} • Despesas ${m(tot)} (cartão ${m(card)}, fixas ${m(fixed)}) • Resultado ${m(inc - tot)}`);
     const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
     if (cats.length) L.push("- Por categoria: " + cats.map(([n, v]) => `${n} ${m(v)}`).join("; "));
     if (k === cur) {
@@ -2250,13 +2257,13 @@ function analysisSummary() {
   // V2.6.2: caixa dos próximos 12 meses (o que entra x o que vence: contas, faturas pelo vencimento e FIES programado).
   L.push("", "## Caixa mês a mês (próximos 12 meses)");
   L.push("- Entra = receitas lançadas. Sai = contas que vencem + faturas que vencem + FIES do mês e programado. Fatura ainda aberta conta no mínimo o teto do cartão.");
-  L.push("- Dois cenários: \"com teto\" (gastando o teto do cartão) e \"sem cartão novo\" (só o que já está lançado nas faturas).");
+  L.push(planGet() ? "- Com o Plano ativo, \"sobra (plano)\" = entra − contas − faturas já lançadas (cartão congelado) − FIES − o que falta gastar dos tetos do Plano no dia a dia. \"Sem cartão novo\" ignora o dia a dia." : "- Dois cenários: \"com teto\" (gastando o teto do cartão) e \"sem cartão novo\" (só o que já está lançado nas faturas).");
   let acc = 0, accNo = 0;
   for (let i = 0; i < 12; i++) {
     const c = monthCash(shiftMonth(cur, i));
     acc += c.free;
     accNo += c.freeNoCard;
-    L.push(`- ${invoiceLabel(c.key)}: entra ${m(c.income)} • contas ${m(c.accounts)} • faturas ${m(c.invoices)} com teto / ${m(c.invoicesLaunched)} já lançado • FIES ${m(c.fies)} • sobra com teto ${m(c.free)} (somado ${m(acc)}) • sobra sem cartão novo ${m(c.freeNoCard)} (somado ${m(accNo)})`);
+    L.push(`- ${invoiceLabel(c.key)}: entra ${m(c.income)} • contas ${m(c.accounts)} • faturas ${c.planMode && c.invoices === c.invoicesLaunched ? `${m(c.invoices)} já lançadas (cartão congelado)` : `${m(c.invoices)} com teto / ${m(c.invoicesLaunched)} já lançado`} • FIES ${m(c.fies)}${c.planMode ? ` • dia a dia (tetos do Plano) ${m(c.variable)}` : ""} • sobra ${c.planMode ? "(plano)" : "com teto"} ${m(c.free)} (somado ${m(acc)}) • sobra sem cartão novo ${m(c.freeNoCard)} (somado ${m(accNo)})`);
   }
   const pendingNow = transactions.filter((t) => t.type === "expense" && t.paymentMethod !== "card" && t.status !== "paid" && (t.postponedTo || monthKey(t.dueDate)) <= cur);
   if (pendingNow.length) {
@@ -3910,6 +3917,10 @@ async function migrateCategoriesV2() {
   for (const [id, name, essential] of CATS_V2) {
     if (categories.some((c) => c.id === id || (c.type === "expense" && normName(c.name) === normName(name) && !c.legacy))) continue;
     await put("categories", { id, name, type: "expense", active: true, essential, createdAt: new Date().toISOString() });
+    changed = true;
+  }
+  if (!categories.some((c) => c.type === "income" && normName(c.name).startsWith("emprestimo"))) {
+    await put("categories", { id: "cat-v2-emprestimo", name: "Empréstimo/Financiamento", type: "income", active: true, createdAt: new Date().toISOString() });
     changed = true;
   }
   const done = MEM.settings && MEM.settings.get("migration_cats_v2");

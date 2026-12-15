@@ -355,3 +355,16 @@ ${r.missing.length ? `<br>• O app não tem parcela em ${r.missing.map((m) => i
     };
   };
 }
+/* V2.15: cenário "Plano" do caixa. Para o mês: o que ainda falta gastar dos tetos do Plano (o já gasto
+   nessas categorias já está nos lançamentos) e se o cartão está congelado. Meses passados: nada. */
+function planVariable(key) {
+  const p = planGet();
+  if (!p || !p.caps || !Object.keys(p.caps).length || key < monthKey(today())) return null;
+  const by = planSpend(key);
+  let remaining = 0;
+  for (const [name, cap] of Object.entries(p.caps)) {
+    const id = planCatId(name);
+    remaining += Math.max(0, cap - (id ? by[id] || 0 : 0));
+  }
+  return { remaining, frozen: !!(p.freezeFrom && key >= p.freezeFrom.slice(0, 7)) };
+}
