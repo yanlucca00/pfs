@@ -61,14 +61,14 @@ ${act === "spend" ? `<label class="wide">Descrição<input name="desc" required 
     return `<section class="card box-card"><div class="section-head"><div><h2>${esc(b.name)}</h2><div class="section-sub">${esc(accName(b.accountId))}${b.purpose ? " • " + esc(b.purpose) : ""}</div></div><div class="kpi-value">${money(bal)}</div></div>
 <div class="actions" style="margin-top:6px"><button class="small-btn" data-box-act="${b.id}|in">Guardar</button><button class="small-btn" data-box-act="${b.id}|out">Resgatar</button><button class="small-btn" data-box-act="${b.id}|spend">Gastar do cofrinho</button>
 <label class="row-meta" style="display:inline-flex;gap:6px;align-items:center;margin-left:auto">Usar em<select data-box-use="${b.id}"><option value="">sem data (não entra no previsto)</option>${months.concat(b.useMonth && !months.includes(b.useMonth) ? [b.useMonth] : []).map((m) => `<option value="${m}" ${b.useMonth === m ? "selected" : ""}>${invoiceLabel(m)}</option>`).join("")}</select></label>
-<button class="small-btn btn-danger" data-box-close="${b.id}">Encerrar</button></div>${form}
+<button class="small-btn btn-danger" data-box-close="${b.id}">Encerrar</button></div>${b.initialCents ? `<div class="notice" style="margin-top:10px">${money(b.initialCents)} deste cofrinho não saíram do saldo da conta. <button class="small-btn" data-box-debit="${b.id}">Tirar da conta agora</button></div>` : ""}${form}
 <details style="margin-top:10px"><summary class="row-meta">Movimentos (${hist.length})</summary><div class="list-stack">${hist.map((h) => `<div class="row-item"><div><div class="row-title">${esc(h.desc)}</div><div class="row-meta">${fmtDate(h.date)}</div></div><div class="actions"><strong class="money ${h.v < 0 ? "negative" : "positive"}">${h.v < 0 ? "−" : "+"}${money(Math.abs(h.v))}</strong>${h.id ? `<button class="small-btn btn-danger" data-box-undo="${h.id}">Desfazer</button>` : ""}</div></div>`).join("") || '<div class="row-meta">Nada ainda.</div>'}</div></details></section>`;
   }).join("");
   return `<div class="grid kpis"><div class="card kpi green"><div class="kpi-label">Disponível nas contas</div><div class="kpi-value">${money(avail)}</div><div class="kpi-foot">sem os cofrinhos</div><div class="kpi-accent"></div></div><div class="card kpi"><div class="kpi-label">Guardado nos cofrinhos</div><div class="kpi-value">${money(total)}</div><div class="kpi-foot">${d.boxes.filter((b) => !b.closed).length} cofrinho(s)</div><div class="kpi-accent"></div></div><div class="card kpi"><div class="kpi-label">Total com cofrinhos</div><div class="kpi-value">${money(avail + total)}</div><div class="kpi-foot">o que você tem de fato</div><div class="kpi-accent"></div></div></div>
 <p class="section-sub" style="margin:4px 0 14px">O app faz as contas só com o disponível. O dinheiro de um cofrinho volta para o caixa previsto no mês de uso que você escolher, ou quando você resgata.</p>
 ${cards || ""}
-<section class="card"><h2>Novo cofrinho</h2><form id="box-new" class="form-grid" style="margin-top:10px"><label>Nome<input name="name" required placeholder="Ex.: Viagem"></label><label>Conta<select name="account" required>${accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select></label><label class="wide">Finalidade (opcional)<input name="purpose" placeholder="Ex.: gastos da viagem sem cartão"></label><label>Usar em (opcional)<select name="use"><option value="">sem data</option>${months.map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("")}</select></label><label>Já guardado (R$)<input name="initial" inputmode="numeric" data-money placeholder="0,00"></label><div class="actions wide"><button class="btn btn-primary">Criar cofrinho</button></div></form>
-<p class="row-meta">"Já guardado" é o que já está na caixinha do banco: não mexe no saldo da conta. Se o saldo da conta no app ainda inclui esse dinheiro, crie com zero e use "Guardar".</p></section>`;
+<section class="card"><h2>Novo cofrinho</h2><form id="box-new" class="form-grid" style="margin-top:10px"><label>Nome<input name="name" required placeholder="Ex.: Viagem"></label><label>Conta<select name="account" required>${accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select></label><label class="wide">Finalidade (opcional)<input name="purpose" placeholder="Ex.: gastos da viagem sem cartão"></label><label>Usar em (opcional)<select name="use"><option value="">sem data</option>${months.map((m) => `<option value="${m}">${invoiceLabel(m)}</option>`).join("")}</select></label><label>Valor inicial (R$)<input name="initial" inputmode="numeric" data-money placeholder="0,00"></label><label class="wide" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="fromAccount" checked style="width:auto"> Tirar esse valor do saldo da conta agora</label><div class="actions wide"><button class="btn btn-primary">Criar cofrinho</button></div></form>
+<p class="row-meta">Deixe marcado para o valor sair do saldo da conta no app. Desmarque só se o saldo da conta no app já não inclui esse dinheiro.</p></section>`;
 }
 function bindCofre() {
   const q = (s) => document.querySelector(s), all = (s) => document.querySelectorAll(s);
@@ -78,7 +78,11 @@ function bindCofre() {
   if (nf) nf.onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(nf);
-    keep((d) => d.boxes.push({ id: "bx" + uuid().slice(0, 8), name: String(f.get("name")).trim(), accountId: f.get("account"), purpose: String(f.get("purpose") || "").trim(), useMonth: f.get("use") || null, initialCents: cents(f.get("initial") || "0"), createdAt: new Date().toISOString() }), "Cofrinho criado.");
+    const v = cents(f.get("initial") || "0"), fromAcc = !!f.get("fromAccount"), id = "bx" + uuid().slice(0, 8);
+    keep((d) => {
+      d.boxes.push({ id, name: String(f.get("name")).trim(), accountId: f.get("account"), purpose: String(f.get("purpose") || "").trim(), useMonth: f.get("use") || null, initialCents: fromAcc ? 0 : v, createdAt: new Date().toISOString() });
+      if (fromAcc && v > 0) d.moves.push({ id: "mv" + uuid().slice(0, 8), boxId: id, kind: "in", amountCents: v, date: today(), createdAt: new Date().toISOString() });
+    }, "Cofrinho criado.");
   };
   all("[data-box-act]").forEach((b) => (b.onclick = () => { const [boxId, kind] = b.dataset.boxAct.split("|"); boxAction = { boxId, kind }; const y = window.scrollY; render(); window.scrollTo(0, y); }));
   all("[data-box-cancel]").forEach((b) => (b.onclick = () => { boxAction = null; render(); }));
@@ -98,6 +102,12 @@ function bindCofre() {
     const kind = boxAction.kind;
     keep((dd) => dd.moves.push({ id: "mv" + uuid().slice(0, 8), boxId: box.id, kind, amountCents: amount, date, createdAt: new Date().toISOString() }), kind === "in" ? "Guardado." : "Resgatado para a conta.");
   }));
+  all("[data-box-debit]").forEach((b) => (b.onclick = () => keep((d) => {
+    const box = d.boxes.find((x) => x.id === b.dataset.boxDebit);
+    if (!box || !box.initialCents) return;
+    d.moves.push({ id: "mv" + uuid().slice(0, 8), boxId: box.id, kind: "in", amountCents: box.initialCents, date: today(), createdAt: new Date().toISOString() });
+    box.initialCents = 0;
+  }, "Valor tirado do saldo da conta.")));
   all("[data-box-use]").forEach((s) => (s.onchange = () => keep((d) => { d.boxes.find((x) => x.id === s.dataset.boxUse).useMonth = s.value || null; }, "Mês de uso salvo.")));
   all("[data-box-undo]").forEach((b) => (b.onclick = () => { if (confirm("Desfazer este movimento?")) keep((d) => { d.moves = d.moves.filter((m) => m.id !== b.dataset.boxUndo); }, "Movimento desfeito."); }));
   all("[data-box-close]").forEach((b) => (b.onclick = () => {
