@@ -478,6 +478,9 @@ async function ensureRecurrences() {
         recurrenceSkips: undefined,
         recurrenceEnd: undefined,
         recurEvery: undefined,
+        seriesAmountCents: undefined,
+        amountCents: base.seriesAmountCents ?? base.amountCents,
+        originalAmountCents: base.seriesAmountCents ?? base.amountCents,
         customized: false,
         checked: false,
         postedToInvoice: false,
@@ -1034,6 +1037,7 @@ function canInlineEdit(t) {
   return !isCardPayment(t) && !(t.installments > 1) && (t.type === "expense" || t.type === "income");
 }
 function bindInlineEdit() {
+  document.querySelectorAll("[data-amount-month]").forEach((b) => (b.onclick = () => document.querySelector(`[data-inline-amount="${b.dataset.amountMonth}"][data-only-month]`)?.click()));
   document.querySelectorAll("[data-inline-amount]").forEach((td) => {
     td.onclick = () => {
       if (td.querySelector("input")) return;
@@ -1050,12 +1054,15 @@ function bindInlineEdit() {
         done = true;
         const v = cents(input.value);
         if (save && v > 0 && v !== t.amountCents) {
+          // V2.17: pelos Compromissos, muda só aquele mês. Na conta-base da série, guarda o valor da série à parte.
+          const onlyMonth = td.hasAttribute("data-only-month");
+          if (onlyMonth && t.recurring && !t.recurrenceId && t.seriesAmountCents == null) t.seriesAmountCents = t.amountCents;
           t.amountCents = v;
           t.originalAmountCents = v;
           if (t.recurrenceId) t.customized = true;
           t.updatedAt = new Date().toISOString();
           await put("transactions", t);
-          if (t.recurring && !t.recurrenceId) await clearPendingInstances(t.id);
+          if (t.recurring && !t.recurrenceId && !onlyMonth) { if (t.seriesAmountCents != null) { delete t.seriesAmountCents; await put("transactions", t); } await clearPendingInstances(t.id); }
           await refresh();
           toast(`${t.description}: ${money(v)}`);
         }
@@ -1156,7 +1163,7 @@ function commitmentRow(c, key, checks) {
   else if (c.kind === "Dívida") act = `<button class="small-btn" data-fies-pay="${c.id}">Paguei</button><button class="small-btn" data-postpone-fies="${c.id}" data-from-month="${key}">Adiar</button>`;
   else if (c.kind === "Fatura") act = `<button class="small-btn" data-open-invoice="${c.id}">Abrir fatura</button>`;
   else act = `<button class="small-btn" data-pay-tx="${c.id}">${c.kind === "Recebimento" ? "Recebi" : "Paguei"}</button>${c.type === "expense" ? `<button class="small-btn" data-unpaid-tx="${c.id}" data-from-month="${key}" title="Escolha para quando adiar">Adiar</button>` : ""}`;
-  return `<tr${ok ? ' class="row-checked"' : ""}><td><input type="checkbox" class="check-tx" data-check-commit="${esc(c.id)}" data-check-month="${key}" ${ok ? "checked" : ""} aria-label="Conferido: ${esc(c.name)}"></td><td><strong>${esc(c.name)}</strong><div class="row-meta">${c.kind}${c.cat && c.kind !== "Dívida" && c.kind !== "Fatura" ? " • " + esc(c.cat) : ""}</div></td><td>${fmtDate(c.due)}</td><td class="money">${money(c.value)}</td><td>${st}</td><td><div class="actions">${act}</div></td></tr>`;
+  return `<tr${ok ? ' class="row-checked"' : ""}><td><input type="checkbox" class="check-tx" data-check-commit="${esc(c.id)}" data-check-month="${key}" ${ok ? "checked" : ""} aria-label="Conferido: ${esc(c.name)}"></td><td><strong>${esc(c.name)}</strong><div class="row-meta">${c.kind}${c.cat && c.kind !== "Dívida" && c.kind !== "Fatura" ? " • " + esc(c.cat) : ""}</div></td><td>${fmtDate(c.due)}</td>${c.kind !== "Fatura" && c.kind !== "Dívida" && c.status !== "paid" && transactions.some((t) => t.id === c.id) ? `<td class="money inline-edit" data-inline-amount="${c.id}" data-only-month title="Clique para mudar o valor só neste mês">${money(c.value)}</td>` : `<td class="money">${money(c.value)}</td>`}<td>${st}</td><td><div class="actions">${act}${c.kind !== "Fatura" && c.kind !== "Dívida" && c.status !== "paid" && transactions.some((t) => t.id === c.id) ? `<button class="small-btn" data-amount-month="${c.id}" title="Muda o valor só neste mês">Valor do mês</button>` : ""}</div></td></tr>`;
 }
 let commitFilter = "all", commitSort = "due", commitCat = "all";
 function commitmentsHTML(key, commitments, lateFies) {
