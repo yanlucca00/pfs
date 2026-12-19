@@ -972,9 +972,11 @@ function monthCash(key) {
     out = accountsV + invoicesUsed + fiesV + variable;
   return { key, income, accounts: accountsV, invoices: invoicesUsed, invoicesCeiling: invoices, invoicesLaunched, fies: fiesV, variable, planMode: !!pv, out, free: income - out, freeNoCard: income - (accountsV + invoicesLaunched + fiesV) };
 }
+// V2.18: mostra 3 ou 12 meses (preferência salva em settings "ui_fc_all", sincroniza).
+const fcShowAll = () => !!(MEM.settings && MEM.settings.get("ui_fc_all")?.on);
 function forecastChartHTML(selectedKey) {
   const start = monthKey(today()),
-    N = 12,
+    N = fcShowAll() ? 12 : 3,
     data = Array.from({ length: N }, (_, i) => monthCash(shiftMonth(start, i))),
     W = 1000, H = 190, padL = 62, padR = 10, padT = 26, padB = 30,
     max = Math.max(1, ...data.flatMap((d) => [d.income, d.out])),
@@ -999,13 +1001,15 @@ function forecastChartHTML(selectedKey) {
 <text x="${cx.toFixed(1)}" y="${H - 10}" text-anchor="middle" class="axis-text${d.key === selectedKey ? " sel" : ""}">${short(d.key)}</text>
 <rect x="${(padL + slot * i).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" class="fc-hit${d.key === selectedKey ? " sel" : ""}" data-fc-key="${d.key}" data-fc-tip="${esc(invoiceLabel(d.key))}|${money(d.income)}|${money(d.accounts)}|${money(d.invoices)}|${money(d.fies)}|${money(d.free)}"/>`;
   }).join("");
-  return `<section class="card forecast-card" style="margin-bottom:16px"><div class="section-head"><div><h2>Próximos 12 meses: entra x já comprometido</h2><div class="section-sub">Verde: receitas previstas. Coluna ao lado: contas, faturas do cartão e FIES que vencem no mês. ${data.some((d) => d.planMode) ? 'Com o Plano ativo, a coluna inclui o dia a dia pelos tetos do Plano (o que ainda falta gastar deles) e o cartão só pelo que já está lançado (congelado). "Sobra" é o que fica de verdade.' : '"Sobra" é o que fica para os gastos do dia a dia que ainda não foram lançados.'} Toque no mês para abrir.</div></div><div class="legend-inline"><span><i class="legend-dot fc-in-dot"></i>Receitas</span><span><i class="legend-dot fc-acc-dot"></i>Contas</span><span><i class="legend-dot fc-inv-dot"></i>Faturas</span><span><i class="legend-dot fc-fies-dot"></i>FIES</span>${data.some((d) => d.planMode) ? '<span><i class="legend-dot fc-var-dot"></i>Dia a dia (tetos do Plano)</span>' : ""}</div></div>
-<div class="forecast-wrap"><svg viewBox="0 0 ${W} ${H}" class="forecast-svg" role="img" aria-label="Receitas e compromissos dos próximos 12 meses">
+  return `<section class="card forecast-card" style="margin-bottom:16px"><div class="section-head"><div><h2>Próximos ${N} meses: entra x já comprometido <button class="small-btn" id="fc-toggle" style="margin-left:8px;vertical-align:middle">${N === 12 ? "Mostrar só 3 meses" : "Mostrar 12 meses"}</button></h2><div class="section-sub">Verde: receitas previstas. Coluna ao lado: contas, faturas do cartão e FIES que vencem no mês. ${data.some((d) => d.planMode) ? 'Com o Plano ativo, a coluna inclui o dia a dia pelos tetos do Plano (o que ainda falta gastar deles) e o cartão só pelo que já está lançado (congelado). "Sobra" é o que fica de verdade.' : '"Sobra" é o que fica para os gastos do dia a dia que ainda não foram lançados.'} Toque no mês para abrir.</div></div><div class="legend-inline"><span><i class="legend-dot fc-in-dot"></i>Receitas</span><span><i class="legend-dot fc-acc-dot"></i>Contas</span><span><i class="legend-dot fc-inv-dot"></i>Faturas</span><span><i class="legend-dot fc-fies-dot"></i>FIES</span>${data.some((d) => d.planMode) ? '<span><i class="legend-dot fc-var-dot"></i>Dia a dia (tetos do Plano)</span>' : ""}</div></div>
+<div class="forecast-wrap"><svg viewBox="0 0 ${W} ${H}" class="forecast-svg" role="img" aria-label="Receitas e compromissos dos próximos ${N} meses">
 ${ticks.map((t) => `<line x1="${padL}" x2="${W - padR}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid-line"/><text x="${padL - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end" class="axis-text">${kfmt(t)}</text>`).join("")}
 ${bars}
 </svg><div class="fc-tip hidden" id="fc-tip"></div></div><div class="fc-list">${data.map((d) => `<button class="fc-row${d.key === selectedKey ? " sel" : ""}" data-fc-open="${d.key}"><span class="fc-m">${invoiceLabel(d.key)}</span><span class="fc-bars"><i class="fc-in" style="width:${(d.income / max) * 100}%"></i><i class="fc-out" style="width:${(d.out / max) * 100}%"></i></span><span class="fc-nums">entra ${money(d.income)} • sai ${money(d.out)}</span><strong class="${d.free < 0 ? "negative" : "positive"}">${d.free >= 0 ? "Sobra" : "Falta"} ${money(Math.abs(d.free))}</strong></button>`).join("")}</div></section>`;
 }
 function bindForecastChart() {
+  const tg = document.querySelector("#fc-toggle");
+  if (tg) tg.onclick = async () => { const y = window.scrollY; await put("settings", { id: "ui_fc_all", on: !fcShowAll() }); render(); window.scrollTo(0, y); };
   document.querySelectorAll("[data-fc-open]").forEach((b) => (b.onclick = () => { dashboardMonthKey = b.dataset.fcOpen; render(); window.scrollTo({ top: 0 }); }));
   const tip = document.querySelector("#fc-tip"),
     wrap = document.querySelector(".forecast-wrap");
