@@ -37,6 +37,7 @@
       <div class="nav-label">SISTEMA</div>
       <button class="nav-item" data-view="categories"><span>⌗</span> Categorias</button>
       <button class="nav-item" data-view="backup"><span>⇧</span> Backup e dados</button>
+      <button class="nav-item" data-view="guide"><span>?</span> Guia</button>
       <div class="sidebar-foot"><span class="status-dot"></span> <span id="cloud-user">Cofre criptografado</span><div class="sidebar-actions"><button type="button" class="link-btn light" id="lock-btn">Bloquear</button><button type="button" class="link-btn light" id="signout-btn">Sair</button></div></div>
     </aside>
     <main class="main">
@@ -46,7 +47,7 @@
       </header>
       <div id="budget-alerts" class="view"></div>
       <section id="view" class="view"></section>
-      <footer class="footer">PFS V2.18.0 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
+      <footer class="footer">PFS V2.19.0 • Dados criptografados no aparelho antes de irem para a nuvem.</footer>
     </main>
   </div>
   <dialog id="transaction-dialog" class="modal">
@@ -63,7 +64,7 @@
         <label id="card-field" class="hidden">Cartão<select name="cardId" id="tx-card"></select></label>
         <label id="installments-field" class="hidden">Parcelas<input name="installments" type="number" min="1" max="48" value="1"></label>
         <label id="tx-date-label">Data do lançamento<input name="dueDate" id="tx-date" type="date" required></label>
-        <label id="recurring-field" class="wide check-label"><input name="recurring" id="tx-recurring" type="checkbox"><span id="recurring-text">Conta fixa: repetir todo mês</span></label>
+        <label id="recurring-field" class="wide check-label"><input name="recurring" id="tx-recurring" type="checkbox"><span id="recurring-text">Conta fixa: repetir todo mês</span></label><p class="form-note g-tip wide">💡 Marque para o que se repete todo mês (aluguel, luz, salário, assinaturas). O app cria os próximos meses sozinho. Se um mês vier diferente, mude só ele em Compromissos → "Valor do mês".</p>
         <label id="recurring-every-field" class="hidden">Periodicidade<select name="recurEvery" id="tx-recur-every"><option value="1">Mensal (todo mês)</option><option value="2">Bimestral (a cada 2 meses)</option><option value="3">Trimestral (a cada 3 meses)</option><option value="6">Semestral (a cada 6 meses)</option><option value="12">Anual (1 vez por ano)</option></select></label>
         <label id="recurring-until-field" class="hidden">Repetir até (opcional)<input name="recurringUntil" id="tx-recurring-until" type="date"></label>
         <p id="recurring-instance-note" class="form-note wide hidden">Este mês faz parte de uma conta fixa. Alterações aqui valem só para este mês; para mudar todos os meses, edite o lançamento original.</p>
@@ -75,12 +76,12 @@
   <dialog id="account-dialog" class="modal">
     <form id="account-form" method="dialog">
       <input type="hidden" name="id" value=""><div class="modal-head"><div><div class="eyebrow">CADASTRO</div><h2>Nova conta bancária</h2></div><button type="button" class="icon-btn" data-close="account-dialog">✕</button></div>
-      <div class="form-grid"><label>Banco<select name="bank"><option value="Itaú">Itaú</option><option value="Nubank">Nubank</option></select></label><label class="wide">Nome da conta<input name="name" required placeholder="Ex.: Conta principal"></label><label>Saldo inicial (R$)<input name="openingBalance" type="text" inputmode="numeric" data-money value="0,00"></label></div>
+      <div class="form-grid"><label>Banco<select name="bank"><option value="Itaú">Itaú</option><option value="Nubank">Nubank</option><option value="Banco do Brasil">Banco do Brasil</option><option value="Bradesco">Bradesco</option><option value="Caixa">Caixa</option><option value="Inter">Inter</option><option value="Santander">Santander</option><option value="C6 Bank">C6 Bank</option><option value="Mercado Pago">Mercado Pago</option><option value="PicPay">PicPay</option><option value="Outro">Outro</option></select></label><label class="wide">Nome da conta<input name="name" required placeholder="Ex.: Conta principal"></label><label>Saldo inicial (R$)<input name="openingBalance" type="text" inputmode="numeric" data-money value="0,00"></label></div><p class="form-note g-tip">💡 <b>Saldo inicial</b> = o saldo que aparece <b>hoje</b> no app do banco. Daqui para frente o PFS calcula sozinho pelos seus lançamentos. Banco não está na lista? Escolha "Outro".</p>
       <p class="form-note">Informe o saldo real na data de início do controle. Não será presumido nenhum saldo.</p>
       <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="account-dialog">Cancelar</button><button class="btn btn-primary">Salvar conta</button></div>
     </form>
   </dialog>
-<dialog id="card-dialog" class="modal"><form id="card-form" method="dialog"><input type="hidden" name="id" value=""><div class="modal-head"><div><div class="eyebrow">CADASTRO</div><h2>Novo cartão de crédito</h2></div><button type="button" class="icon-btn" data-close="card-dialog">✕</button></div><div class="form-grid"><label>Instituição<select name="bank"><option value="Itaú">Itaú</option><option value="Nubank">Nubank</option></select></label><label>Nome do cartão<input name="name" required placeholder="Ex.: Nubank"></label><label>Limite total<input name="limit" data-money type="text" inputmode="numeric" required></label><label>Dia de fechamento<input name="closingDay" type="number" min="1" max="31" required></label><label>Dia de vencimento<input name="dueDay" type="number" min="1" max="31" required></label></div><p class="form-note">O limite disponível será estimado pelas compras registradas no PFS, não consultado diretamente no banco.</p><div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="card-dialog">Cancelar</button><button class="btn btn-primary">Salvar cartão</button></div></form></dialog>
+<dialog id="card-dialog" class="modal"><form id="card-form" method="dialog"><input type="hidden" name="id" value=""><div class="modal-head"><div><div class="eyebrow">CADASTRO</div><h2>Novo cartão de crédito</h2></div><button type="button" class="icon-btn" data-close="card-dialog">✕</button></div><div class="form-grid"><label>Instituição<select name="bank"><option value="Itaú">Itaú</option><option value="Nubank">Nubank</option><option value="Banco do Brasil">Banco do Brasil</option><option value="Bradesco">Bradesco</option><option value="Caixa">Caixa</option><option value="Inter">Inter</option><option value="Santander">Santander</option><option value="C6 Bank">C6 Bank</option><option value="Mercado Pago">Mercado Pago</option><option value="PicPay">PicPay</option><option value="Outro">Outro</option></select></label><label>Nome do cartão<input name="name" required placeholder="Ex.: Nubank"></label><label>Limite total<input name="limit" data-money type="text" inputmode="numeric" required></label><label>Dia de fechamento<input name="closingDay" type="number" min="1" max="31" required></label><label>Dia de vencimento<input name="dueDay" type="number" min="1" max="31" required></label></div><p class="form-note g-tip">💡 <b>Fechamento e vencimento:</b> no app do banco, abra a fatura. Aparece algo como "Fecha dia 3 • Vence dia 10". Compras feitas a partir do dia do fechamento caem na fatura do mês seguinte.</p><p class="form-note">O limite disponível é estimado pelas compras registradas no PFS, não consultado no banco. O <b>teto</b> (quanto você quer gastar por mês, diferente do limite) é definido depois, na aba Cartões.</p><div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="card-dialog">Cancelar</button><button class="btn btn-primary">Salvar cartão</button></div></form></dialog>
   <dialog id="goal-dialog" class="modal">
     <form id="goal-form" method="dialog">
       <input type="hidden" name="id" value="">
@@ -157,6 +158,7 @@
   <script src="./js/casa.js"></script>
   <script src="./js/plan.js"></script>
   <script src="./js/cofre.js"></script>
+  <script src="./js/guide.js"></script>
   <script src="./js/app.js"></script>
   <script src="./js/cloud.js"></script>
 </body>

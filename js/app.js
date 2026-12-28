@@ -541,6 +541,7 @@ const pageTitles = {
   fies: "Quitação FIES",
   plan: "Plano de recuperação",
   cofre: "Cofrinhos",
+  guide: "Guia",
   categories: "Categorias",
   backup: "Backup e dados",
 };
@@ -674,6 +675,7 @@ function render() {
   else if (currentView === "casa") root.innerHTML = casaHTML();
   else if (currentView === "plan") root.innerHTML = planHTML();
   else if (currentView === "cofre") root.innerHTML = cofreHTML();
+  else if (currentView === "guide") root.innerHTML = guidePageHTML();
   const alerts = document.querySelector("#budget-alerts");
   if (alerts) alerts.innerHTML = budgetAlertsHTML();
   labelTables(root);
@@ -1390,7 +1392,7 @@ function dashboardHTML() {
     }))
     .filter((c) => c.value > 0);
   const nav = `<div class="toolbar dash-nav"><div class="actions"><button class="btn btn-quiet" data-dash-month="-1" aria-label="Mês anterior">◀</button><strong class="dash-month">${monthName(key).replace(/^./, (c) => c.toUpperCase())}</strong><button class="btn btn-quiet" data-dash-month="1" aria-label="Próximo mês">▶</button>${key !== curKey ? '<button class="small-btn" data-dash-month="0">Voltar para o mês atual</button>' : ""}</div>${isFuture ? '<span class="badge yellow">Previsão</span>' : ""}</div>`;
-  return nav + forecastChartHTML(key) + `<div class="grid two-col"><div class="card card-ratio navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Cartão em relação à receita • meta 20%</div><div class="kpi-value ${cardPct <= 20 ? "positive" : "negative"}">${cardPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(cardSpend)} no cartão de ${money(income)} em receitas</div><div class="ratio-track"><span style="width:${Math.min(100, (cardPct / 20) * 100)}%;background:${cardPct <= 20 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${cardPct <= 20 ? "Dentro da meta de 20%." : "Meta de 20% ultrapassada."}</div></div><div class="card card-ratio navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Despesas totais em relação à receita</div><div class="kpi-value ${overallPct <= 100 ? "positive" : "negative"}">${overallPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(nonCardSpend)} fora do cartão + ${money(cardSpend)} no cartão = ${money(overallSpend)} de ${money(income)}</div><div class="ratio-track"><span style="width:${Math.min(100, overallPct)}%;background:${overallPct <= 100 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${overallPct <= 100 ? "Dentro das receitas." : "As despesas superam as receitas."}</div></div></div>${isFuture ? `<div class="notice">Previsão para ${monthName(key)}: contas fixas, parcelas, receitas cadastradas e faturas previstas. Assinaturas previstas não entram até serem lançadas na fatura. Gastos variáveis ainda não lançados não aparecem; o valor real tende a ser maior.</div>` : isPast ? `<div class="notice">Mês anterior: ${monthName(key)}.</div>` : ""}<div class="grid kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+  return guideHTML() + nav + forecastChartHTML(key) + `<div class="grid two-col"><div class="card card-ratio navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Cartão em relação à receita • meta 20%</div><div class="kpi-value ${cardPct <= 20 ? "positive" : "negative"}">${cardPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(cardSpend)} no cartão de ${money(income)} em receitas</div><div class="ratio-track"><span style="width:${Math.min(100, (cardPct / 20) * 100)}%;background:${cardPct <= 20 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${cardPct <= 20 ? "Dentro da meta de 20%." : "Meta de 20% ultrapassada."}</div></div><div class="card card-ratio navable" data-nav="spending" title="Abrir gastos por categoria"><div class="kpi-label">Despesas totais em relação à receita</div><div class="kpi-value ${overallPct <= 100 ? "positive" : "negative"}">${overallPct.toFixed(1).replace(".", ",")}%</div><div class="kpi-foot">${money(nonCardSpend)} fora do cartão + ${money(cardSpend)} no cartão = ${money(overallSpend)} de ${money(income)}</div><div class="ratio-track"><span style="width:${Math.min(100, overallPct)}%;background:${overallPct <= 100 ? "#91C483" : "#FF6464"}"></span></div><div class="kpi-foot">${overallPct <= 100 ? "Dentro das receitas." : "As despesas superam as receitas."}</div></div></div>${isFuture ? `<div class="notice">Previsão para ${monthName(key)}: contas fixas, parcelas, receitas cadastradas e faturas previstas. Assinaturas previstas não entram até serem lançadas na fatura. Gastos variáveis ainda não lançados não aparecem; o valor real tende a ser maior.</div>` : isPast ? `<div class="notice">Mês anterior: ${monthName(key)}.</div>` : ""}<div class="grid kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
 ${key === curKey ? `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo das contas cadastradas</div><div class="kpi-value">${money(balance)}</div><div class="kpi-foot">${accounts.length} conta(s) • previsto no fim do mês: <strong>${money(proj.total)}</strong></div><div class="kpi-accent"></div></div>` : isFuture ? `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo previsto no fim de ${monthName(key)}</div><div class="kpi-value ${proj.total >= 0 ? "" : "negative"}">${money(proj.total)}</div><div class="kpi-foot">Hoje ${money(proj.confirmed)} ${proj.pendingAccount >= 0 ? "+" : "−"} ${money(Math.abs(proj.pendingAccount))} em contas/receitas − ${money(proj.invoices)} em faturas</div><div class="kpi-accent"></div></div>` : `<div class="card kpi navable" data-nav="accounts" title="Abrir contas bancárias"><div class="kpi-label">Saldo atual das contas</div><div class="kpi-value">${money(balance)}</div><div class="kpi-foot">Saldo de hoje (mês anterior selecionado)</div><div class="kpi-accent"></div></div>`}
 <div class="card kpi green navable" data-nav="transactions" title="Abrir lançamentos"><div class="kpi-label">Receitas do mês • registradas</div><div class="kpi-value positive">${money(income)}</div>${(() => {
   const inc = commitments.filter((c) => c.type === "income"), got = inc.filter((c) => c.status === "paid").reduce((s, c) => s + c.value, 0), rest = inc.filter((c) => c.status !== "paid").reduce((s, c) => s + c.value, 0);
@@ -2322,6 +2324,7 @@ function backupHTML() {
 function bindView() {
   if (currentView === "plan") bindPlan();
   if (currentView === "cofre") bindCofre();
+  bindGuide();
   if (currentView === "fies") bindFiesCaixa();
   const rm = document.querySelector("#recat-month");
   if (rm) rm.onchange = () => { recatMonth = rm.value; render(); };
@@ -4007,6 +4010,7 @@ async function bootApp() {
     await refresh();
     await migrateCategoriesV2();
     await planSyncFies();
+    await guideInit();
     loadAccentSetting();
     fillSelects();
     toggleTxFields();
